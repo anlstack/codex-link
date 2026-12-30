@@ -1,8 +1,8 @@
+use crate::i18n::{label as localized, tr, tr_format};
 use crate::{
     appearance::{Appearance, Style},
     dialog::Outcome,
     journal::Report,
-    probe,
     quality::{elapsed_label, History, Level, Sample},
     taskbar,
     win::*,
@@ -86,13 +86,16 @@ impl View {
         {
             ("GlobalProtect", self.report.vpn())
         } else {
-            ("自动检测", self.appearance.interval.label().into())
+            (
+                tr("自动检测", "Auto checks"),
+                self.appearance.interval.label().into(),
+            )
         }
     }
     pub fn latest(&self) -> String {
         match self.history.0.back() {
             Some(s) if s.success() => format!("{} ms", s.ms),
-            Some(s) if s.result.is_ok() => s.reason(),
+            Some(s) if s.result.is_ok() => s.display_reason(),
             _ => "—".into(),
         }
     }
@@ -114,19 +117,22 @@ impl View {
     }
     pub fn dialogue_text(&self) -> String {
         if self.verifying {
-            return "正在等待 Codex 回复…".into();
+            return tr("正在等待 Codex 回复…", "Waiting for Codex…").into();
         }
-        self.dialogue
-            .map_or_else(|| "尚未验证".into(), |(status, _, _)| status.label().into())
+        self.dialogue.map_or_else(
+            || tr("尚未验证", "Not verified").into(),
+            |(status, _, _)| localized(status.label()).into(),
+        )
     }
     pub fn tip(&self) -> String {
         let last = self
             .dialogue
             .map(|(_, _, t)| format!(" · {}", elapsed_label(t)))
             .unwrap_or_default();
-        format!(
+        tr_format!(
             "Codex 网络 · {}\n最近 {}  ·  成功率 {}\n对话 · {}{}",
-            self.title(self.history.summary().title),
+            "Codex Link · {}\nLatest {}  ·  Success {}\nChat · {}{}",
+            localized(self.title(self.history.summary().title)),
             self.latest(),
             self.rate(),
             self.dialogue_text(),
@@ -230,7 +236,7 @@ impl Canvas {
             r: self.p(x + w),
             b: self.p(y + h),
         };
-        let face = wide(if !self.panel && s.is_ascii() {
+        let face = wide(if crate::i18n::english() || (!self.panel && s.is_ascii()) {
             "Segoe UI"
         } else {
             "Microsoft YaHei UI"
@@ -258,7 +264,7 @@ impl Canvas {
                 );
                 let old = SelectObject(self.dc, font);
                 // GDI rounds individual glyphs at fractional DPI. Fit the actual run.
-                if !self.panel {
+                if !self.panel || crate::i18n::english() {
                     let mut bounds = Rect::default();
                     DrawTextW(
                         self.dc,
@@ -275,7 +281,7 @@ impl Canvas {
                     }
                     #[cfg(test)]
                     assert!(
-                        bounds.w() > 0 && bounds.w() <= r.w(),
+                        self.panel || (bounds.w() > 0 && bounds.w() <= r.w()),
                         "{s} at {} DPI needs {} px, available {} px",
                         self.dpi,
                         bounds.w(),
@@ -339,12 +345,16 @@ impl Canvas {
             _ => col,
         };
         let short = match v.title(q.title) {
-            "等待手动检测" => "手动",
-            "连接中断" => "断开",
-            "连接异常" => "异常",
-            "访问受限" => "受限",
-            "服务异常" => "故障",
-            title => title,
+            "等待手动检测" => tr("手动", "Idle"),
+            "连接中断" => tr("断开", "Down"),
+            "连接异常" => tr("异常", "Error"),
+            "访问受限" => tr("受限", "Limit"),
+            "服务异常" => tr("故障", "Error"),
+            "检测中" => tr("检测中", "Wait"),
+            "不稳定" => tr("不稳定", "Poor"),
+            "待确认" => tr("待确认", "N/A"),
+            "可达" => tr("可达", "OK"),
+            title => localized(title),
         };
         let (digits, unit) = v.widget_latency();
         let latency = if unit.is_empty() || slim {
@@ -360,13 +370,16 @@ impl Canvas {
                 self.line((split, 6), (split, 36), 1, self.hair);
                 self.line((x, 21), (split - x, 21), 1, self.hair);
                 self.metric_icons(x);
-                for (y, label, value) in [(0, "延迟", latency), (21, "成功率", rate)] {
+                for (y, label, value) in [
+                    (0, tr("延迟", "Latency"), latency),
+                    (21, tr("成功率", "Success"), rate),
+                ] {
                     if !slim {
                         self.text((27, y, 39, 21), (12, 600, self.dim, 0), label);
                     }
                     let start = if slim {
                         20
-                    } else if y == 0 {
+                    } else if y == 0 && !crate::i18n::english() {
                         55
                     } else {
                         66
@@ -395,7 +408,11 @@ impl Canvas {
                     self.shape((105, 7, 8, 8), -1, col, col);
                     self.text((117, 0, 40, 21), (12, 600, self.ink, 0), "Codex");
                     self.text((159, 0, 41, 21), (13, 700, status, 2), short);
-                    self.text((106, 20, 42, 21), (13, 500, self.dim, 0), "成功率");
+                    self.text(
+                        (106, 20, 42, 21),
+                        (13, 500, self.dim, 0),
+                        tr("成功率", "Success"),
+                    );
                     self.text((150, 19, 50, 22), (16, 700, self.ink, 2), &rate);
                 }
             }
@@ -413,7 +430,11 @@ impl Canvas {
                     self.text((162, 0, 38, 21), (14, 700, self.ink, 2), &rate);
                 }
                 if v.history.0.len() < 2 {
-                    self.text((5, 19, w - 10, 20), (11, 400, self.dim, 1), "采样中");
+                    self.text(
+                        (5, 19, w - 10, 20),
+                        (11, 400, self.dim, 1),
+                        tr("采样中", "Waiting"),
+                    );
                 } else {
                     self.chart((10, 24, w - 20, 11), v, col, true);
                 }
@@ -465,16 +486,24 @@ impl Canvas {
         self.line((29, 18), (34, 33), 2, blue);
         self.line((34, 33), (38, 24), 2, blue);
         self.line((38, 24), (44, 24), 2, blue);
-        self.text((52, 10, 244, 34), (15, 600, self.ink, 0), "Codex 连接助手");
+        self.text(
+            (52, 10, 244, 34),
+            (15, 600, self.ink, 0),
+            tr("Codex 连接助手", "Codex Link"),
+        );
         if v.hover == CLOSE {
             self.shape((316, 12, 34, 30), 6, self.pale, self.pale);
         }
         self.text((312, 9, 42, 36), (21, 400, self.dim, 1), "×");
         self.line((20, 53), (348, 53), 1, self.hair);
         self.shape((21, 73, 14, 14), -1, col, col);
-        self.text((44, 60, 158, 39), (22, 700, self.ink, 0), v.title(q.title));
+        self.text(
+            (44, 60, 158, 39),
+            (22, 700, self.ink, 0),
+            localized(v.title(q.title)),
+        );
         let recent = if v.probing {
-            "正在检测…".into()
+            tr("正在检测…", "Checking…").into()
         } else {
             v.history
                 .0
@@ -486,8 +515,9 @@ impl Canvas {
         self.text(
             (20, 100, 328, 21),
             (12, 400, self.dim, 0),
-            &format!(
+            &tr_format!(
                 "近 10 分钟 · {} 次检测 · 连续失败 {} 次",
+                "Last 10 min · Checks {} · Failures in a row {}",
                 v.history.0.len(),
                 q.failed
             ),
@@ -495,9 +525,9 @@ impl Canvas {
         self.chart((23, 135, 322, 53), v, col, false);
         let ms = |m: Option<u32>| m.map_or_else(|| "—".into(), |n| format!("{n} ms"));
         for (i, (name, s)) in [
-            ("响应中位数", ms(q.median)),
-            ("请求成功率", v.rate()),
-            ("延迟波动", ms(q.jitter)),
+            (tr("响应中位数", "Median latency"), ms(q.median)),
+            (tr("请求成功率", "Success rate"), v.rate()),
+            (tr("延迟波动", "Jitter"), ms(q.jitter)),
         ]
         .iter()
         .enumerate()
@@ -511,26 +541,37 @@ impl Canvas {
         }
         self.line((20, 259), (348, 259), 1, self.hair);
         let http = v.history.0.back().map_or_else(
-            || "等待检测".into(),
-            |s| format!("{} · {} ms", s.reason(), s.ms),
+            || tr("等待检测", "Pending").into(),
+            |s| format!("{} · {} ms", s.display_reason(), s.ms),
         );
         let ws = if v.ws_busy {
-            "检测中…".into()
+            tr("检测中…", "Checking…").into()
         } else {
-            v.ws.map(probe::ws_label).unwrap_or_else(|| "待检测".into())
+            v.ws.map(|s| {
+                if s.result == Ok(101) {
+                    tr("握手成功", "Handshake OK").to_string()
+                } else {
+                    tr_format!("未确认 · {}", "Unverified · {}", s.display_reason())
+                }
+            })
+            .unwrap_or_else(|| tr("待检测", "Pending").into())
         };
         let (key, value) = v.network_row();
         for (y, key, value) in [
-            (267, "接入网络", v.report.network()),
+            (267, tr("接入网络", "Network"), v.report.network()),
             (292, key, value),
             (317, "ChatGPT HTTPS", http),
-            (342, "匿名 WebSocket", ws),
+            (342, tr("匿名 WebSocket", "Guest WebSocket"), ws),
         ] {
             self.text((20, y, 117, 24), (13, 400, self.dim, 0), key);
             self.text((138, y, 210, 24), (13, 500, self.ink, 2), &value);
         }
         self.shape((17, 374, 334, 57), 7, self.pale, self.pale);
-        self.text((28, 378, 88, 24), (13, 600, self.ink, 0), "对话验证");
+        self.text(
+            (28, 378, 88, 24),
+            (13, 600, self.ink, 0),
+            tr("对话验证", "Chat check"),
+        );
         let hue = match v.dialogue {
             _ if v.verifying => blue,
             Some((Outcome::Ok, _, _)) => accent(Level::Good, v.dark),
@@ -539,11 +580,24 @@ impl Canvas {
         };
         self.text((116, 378, 224, 24), (13, 600, hue, 2), &v.dialogue_text());
         let note = if v.verifying {
-            "临时只读会话 · 最多等待约 90 秒".into()
+            tr(
+                "临时只读会话 · 最多等待约 90 秒",
+                "Read-only session · Up to 90 seconds",
+            )
+            .into()
         } else if let Some((_, d, t)) = v.dialogue {
-            format!("{} · 用时 {:.1} 秒", elapsed_label(t), d.as_secs_f32())
+            tr_format!(
+                "{} · 用时 {:.1} 秒",
+                "{} · Took {:.1} s",
+                elapsed_label(t),
+                d.as_secs_f32()
+            )
         } else {
-            "网络可达性与实际对话分别检测".into()
+            tr(
+                "网络可达性与实际对话分别检测",
+                "Site and chat checks run separately",
+            )
+            .into()
         };
         self.text((28, 402, 312, 22), (12, 400, self.dim, 0), &note);
         for (id, r) in &BUTTONS[..2] {
@@ -569,10 +623,10 @@ impl Canvas {
                 self.ink
             };
             let name = match (primary, busy) {
-                (true, true) => "验证中…",
-                (false, true) => "检测中…",
-                (true, _) => "验证对话",
-                _ => "重新检测",
+                (true, true) => tr("验证中…", "Verifying…"),
+                (false, true) => tr("检测中…", "Checking…"),
+                (true, _) => tr("验证对话", "Verify chat"),
+                _ => tr("重新检测", "Check again"),
             };
             self.shape(
                 (r.l, r.t, r.w(), r.h()),
@@ -585,24 +639,37 @@ impl Canvas {
         self.text(
             (10, 482, 348, 26),
             (12, 400, self.dim, 1),
-            "仅手动验证对话会使用 Codex 额度",
+            tr(
+                "仅手动验证对话会使用 Codex 额度",
+                "Only manual chat checks use Codex quota",
+            ),
         );
         self.line((20, 510), (348, 510), 1, self.hair);
         let (status, dot) = if v.appearance.pause_logs {
-            ("已暂停写入日志", self.dim)
+            (tr("已暂停写入日志", "Logging paused"), self.dim)
         } else if !v.report.ready {
-            ("正在初始化日志", self.dim)
+            (tr("正在初始化日志", "Starting logging"), self.dim)
         } else if v.report.logging {
-            ("本地日志记录中", accent(Level::Good, v.dark))
+            (
+                tr("本地日志记录中", "Local logging on"),
+                accent(Level::Good, v.dark),
+            )
         } else {
-            ("日志写入失败，正在重试", accent(Level::Poor, v.dark))
+            (
+                tr("日志写入失败，正在重试", "Log write failed · Retrying"),
+                accent(Level::Poor, v.dark),
+            )
         };
         self.shape((21, 529, 8, 8), -1, dot, dot);
         self.text((37, 517, 184, 30), (12, 400, self.dim, 0), status);
         if v.hover == LOG_DIR {
             self.shape((239, 517, 113, 30), 6, self.pale, self.pale);
         }
-        self.text((225, 515, 120, 35), (13, 500, blue, 2), "打开日志目录  ›");
+        self.text(
+            (225, 515, 120, 35),
+            (13, 500, blue, 2),
+            tr("打开日志目录  ›", "Open log folder  ›"),
+        );
     }
 }
 
@@ -658,6 +725,25 @@ mod tests {
     }
 
     #[test]
+    fn translated_status_does_not_change_log_values() {
+        use crate::i18n::Language;
+        Language::English.apply();
+        let mut v = View::default();
+        let failed = sample(10, Err(12002));
+        v.history.push(failed);
+        v.report.link.medium = "有线";
+        v.report.gp.tunnel = "已连接";
+        v.report.ready = true;
+        assert_eq!(v.report.network(), "Ethernet");
+        assert_eq!(v.report.vpn(), "Connected");
+        assert_eq!(failed.display_reason(), "Timed out");
+        assert_eq!(failed.reason(), "连接超时");
+        assert!(v.tip().contains("Network error"));
+        Language::Chinese.apply();
+        assert!(v.tip().contains("连接异常"));
+    }
+
+    #[test]
     fn vpn_row_is_opt_in_and_hidden_when_absent() {
         let mut v = View::default();
         v.report.ready = true;
@@ -689,36 +775,43 @@ mod tests {
         let dc = unsafe { CreateCompatibleDC(0) };
         assert_ne!(dc, 0);
         unsafe { SetBkMode(dc, 1) };
-        for dpi in [96, 120, 144, 168, 192, 216, 240, 288] {
-            for style in [Style::Dashboard, Style::Large, Style::Trend] {
-                for theme in [Theme::Light, Theme::Dark] {
-                    let mut v = View {
-                        dark: theme == Theme::Light,
-                        appearance: Appearance {
-                            style,
-                            theme,
-                            ..Default::default()
-                        },
-                        ..View::default()
-                    };
-                    assert_eq!(Canvas::new(dc, dpi, true, &v).dark, v.dark);
-                    let c = Canvas::new(dc, dpi, false, &v);
-                    assert_ne!(c.dark, v.dark);
-                    for width in [taskbar::FULL, taskbar::SLIM] {
-                        v.history.0.clear();
-                        c.widget(width, &v);
-                        for ms in [1, 25, 326, 9999, 12345, 99999] {
-                            v.history.push(sample(ms, Ok(200)));
+        for language in [
+            crate::i18n::Language::Chinese,
+            crate::i18n::Language::English,
+        ] {
+            language.apply();
+            for dpi in [96, 120, 144, 168, 192, 216, 240, 288] {
+                for style in [Style::Dashboard, Style::Large, Style::Trend] {
+                    for theme in [Theme::Light, Theme::Dark] {
+                        let mut v = View {
+                            dark: theme == Theme::Light,
+                            appearance: Appearance {
+                                style,
+                                theme,
+                                ..Default::default()
+                            },
+                            ..View::default()
+                        };
+                        assert_eq!(Canvas::new(dc, dpi, true, &v).dark, v.dark);
+                        let c = Canvas::new(dc, dpi, false, &v);
+                        assert_ne!(c.dark, v.dark);
+                        for width in [taskbar::FULL, taskbar::SLIM] {
+                            v.history.0.clear();
                             c.widget(width, &v);
-                        }
-                        for result in [Ok(403), Err(12002), Err(12002), Err(12002)] {
-                            v.history.push(sample(6500, result));
-                            c.widget(width, &v);
+                            for ms in [1, 25, 326, 9999, 12345, 99999] {
+                                v.history.push(sample(ms, Ok(200)));
+                                c.widget(width, &v);
+                            }
+                            for result in [Ok(403), Err(12002), Err(12002), Err(12002)] {
+                                v.history.push(sample(6500, result));
+                                c.widget(width, &v);
+                            }
                         }
                     }
                 }
             }
         }
+        crate::i18n::Language::Chinese.apply();
         unsafe { DeleteDC(dc) };
     }
 }

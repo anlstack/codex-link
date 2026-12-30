@@ -30,7 +30,8 @@ fn render(view: &View, panel: bool, name: &str) {
     };
     let dpi = 192;
     let r = Rect::xywh(0, 0, px(w, dpi), px(h, dpi));
-    let path = wide(&format!("assets/{name}.png"));
+    let suffix = crate::i18n::tr("", "-en");
+    let path = wide(&format!("assets/{name}{suffix}.png"));
     unsafe {
         let module = LoadLibraryExW(wide("gdiplus.dll").as_ptr(), 0, 0x800);
         assert_ne!(module, 0);
@@ -102,6 +103,16 @@ fn render(view: &View, panel: bool, name: &str) {
 #[test]
 #[ignore = "Writes documentation screenshots from synthetic data only"]
 fn preview_png() {
+    for language in [
+        crate::i18n::Language::Chinese,
+        crate::i18n::Language::English,
+    ] {
+        language.apply();
+        preview_language();
+    }
+    crate::i18n::Language::Chinese.apply();
+}
+fn preview_language() {
     let mut v = View::default();
 
     v.report.ready = true;
@@ -125,7 +136,7 @@ fn preview_png() {
     }
     v.ws = Some(Sample {
         when: now,
-        result: Ok(200),
+        result: Ok(101),
         ms: 153,
     });
     render(&v, true, "overview");

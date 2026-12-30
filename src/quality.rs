@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_format};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -25,17 +26,30 @@ impl Sample {
         matches!(self.result, Ok(200..=299))
     }
 
+    pub fn display_reason(self) -> String {
+        self.describe(true)
+    }
     pub fn reason(self) -> String {
-        match self.result {
-            Ok(code) => format!("HTTP {code}"),
-            Err(12002) => "连接超时".into(),
-            Err(12007) => "域名解析失败".into(),
-            Err(12029) => "无法建立连接".into(),
-            Err(12030 | 12031) => "连接中断".into(),
-            Err(12037 | 12038 | 12045 | 12175 | 12157) => "TLS 校验失败".into(),
-            Err(12166 | 12167 | 12178 | 12180) => "代理配置异常".into(),
-            Err(n) => format!("网络错误 {n}"),
-        }
+        self.describe(false)
+    }
+    fn describe(self, display: bool) -> String {
+        let detail = match self.result {
+            Ok(code) => return format!("HTTP {code}"),
+            Err(12002) => "连接超时",
+            Err(12007) => "域名解析失败",
+            Err(12029) => "无法建立连接",
+            Err(12030 | 12031) => "连接中断",
+            Err(12037 | 12038 | 12045 | 12175 | 12157) => "TLS 校验失败",
+            Err(12166 | 12167 | 12178 | 12180) => "代理配置异常",
+            Err(n) if display => return tr_format!("网络错误 {n}", "Network error {n}"),
+            Err(n) => return format!("网络错误 {n}"),
+        };
+        (if display {
+            crate::i18n::label(detail)
+        } else {
+            detail
+        })
+        .to_owned()
     }
 }
 
@@ -127,10 +141,10 @@ impl History {
 pub fn elapsed_label(when: Instant) -> String {
     let secs = when.elapsed().as_secs();
     match secs {
-        0..=4 => "刚刚".into(),
-        5..=59 => format!("{secs} 秒前"),
-        60..=3599 => format!("{} 分钟前", secs / 60),
-        _ => format!("{} 小时前", secs / 3600),
+        0..=4 => tr("刚刚", "Just now").into(),
+        5..=59 => tr_format!("{secs} 秒前", "{secs}s ago"),
+        60..=3599 => tr_format!("{} 分钟前", "{}m ago", secs / 60),
+        _ => tr_format!("{} 小时前", "{}h ago", secs / 3600),
     }
 }
 

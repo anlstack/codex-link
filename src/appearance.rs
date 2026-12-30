@@ -1,3 +1,4 @@
+use crate::i18n::{tr, Language};
 use std::{env, fs, io, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,15 +37,16 @@ impl Interval {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Fast => "每 30 秒",
-            Self::Normal => "每 1 分钟",
-            Self::Slow => "每 5 分钟",
-            Self::Manual => "仅手动检测",
+            Self::Fast => tr("每 30 秒", "Every 30 seconds"),
+            Self::Normal => tr("每 1 分钟", "Every minute"),
+            Self::Slow => tr("每 5 分钟", "Every 5 minutes"),
+            Self::Manual => tr("仅手动检测", "Manual only"),
         }
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Appearance {
+    pub language: Language,
     pub interval: Interval,
     pub vpn: bool,
     pub pause_logs: bool,
@@ -81,6 +83,7 @@ impl Appearance {
                 continue;
             };
             match (key.trim(), value.trim()) {
+                ("language", v) => settings.language = Language::parse(v),
                 ("style", "dashboard") => settings.style = Style::Dashboard,
                 ("style", "large") => settings.style = Style::Large,
                 ("style", "trend") => settings.style = Style::Trend,
@@ -115,8 +118,8 @@ impl Appearance {
             .period()
             .map_or_else(|| "manual".to_string(), |d| d.as_secs().to_string());
         format!(
-            "style={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\n",
-            self.vpn, !self.pause_logs
+            "language={}\r\nstyle={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\n",
+            self.language.code(), self.vpn, !self.pause_logs
         )
     }
 
@@ -138,6 +141,7 @@ mod tests {
         for style in [Style::Dashboard, Style::Large, Style::Trend] {
             for theme in [Theme::System, Theme::Light, Theme::Dark] {
                 let a = Appearance {
+                    language: Language::English,
                     style,
                     theme,
                     ..Default::default()
@@ -152,6 +156,7 @@ mod tests {
     #[test]
     fn monitoring_settings_migrate_and_round_trip() {
         let old = Appearance::parse("style=large\ntheme=dark\n");
+        assert_eq!(old.language, Language::Chinese);
         assert!(!old.vpn && !old.pause_logs);
         assert_eq!(old.interval.period(), Some(crate::quality::PERIOD));
         assert_eq!(Interval::Manual.period(), None);

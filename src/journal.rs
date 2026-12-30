@@ -90,25 +90,29 @@ pub struct Report {
 }
 impl Report {
     pub fn network(&self) -> String {
-        let mut s = self.link.medium.to_owned();
+        let mut s = crate::i18n::label(self.link.medium).to_owned();
         if !self.link.band.is_empty() && self.link.band != "未知" {
             s.push_str(" · ");
-            s.push_str(self.link.band);
+            s.push_str(crate::i18n::label(self.link.band));
         }
         if let Some(p) = self.link.signal {
             s.push_str(&format!(" · {p}%"));
         }
         if s.is_empty() {
-            "读取中…".into()
+            crate::i18n::label("读取中…").into()
         } else {
             s
         }
     }
     pub fn vpn(&self) -> String {
         match self.gp.protocol {
-            "IPSec" | "SSL" => format!("{} · {}", self.gp.tunnel, self.gp.protocol),
-            _ if !self.ready => "读取中…".into(),
-            _ => self.gp.tunnel.into(),
+            "IPSec" | "SSL" => format!(
+                "{} · {}",
+                crate::i18n::label(self.gp.tunnel),
+                self.gp.protocol
+            ),
+            _ if !self.ready => crate::i18n::label("读取中…").into(),
+            _ => crate::i18n::label(self.gp.tunnel).into(),
         }
     }
 }

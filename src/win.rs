@@ -114,6 +114,9 @@ extern "system" {
     pub fn CreateMutexW(attributes: H, owner: i32, name: *const u16) -> H;
     pub fn GetLastError() -> u32;
     pub fn CloseHandle(h: H) -> i32;
+    pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> H;
+    pub fn QueryFullProcessImageNameW(process: H, flags: u32, path: *mut u16, len: *mut u32)
+        -> i32;
 }
 #[link(name = "user32")]
 extern "system" {
@@ -125,6 +128,10 @@ extern "system" {
     pub fn GetClassNameW(h: H, name: *mut u16, count: i32) -> i32;
     pub fn IsWindowVisible(h: H) -> i32;
     pub fn FindWindowW(class: *const u16, title: *const u16) -> H;
+    pub fn SetWindowTextW(hwnd: H, title: *const u16) -> i32;
+    pub fn GetWindowThreadProcessId(window: H, pid: *mut u32) -> u32;
+    pub fn WindowFromPoint(pt: Point) -> H;
+    pub fn IsChild(parent: H, child: H) -> i32;
     pub fn GetForegroundWindow() -> H;
     pub fn GetCursorPos(p: *mut Point) -> i32;
     pub fn GetAsyncKeyState(key: i32) -> i16;

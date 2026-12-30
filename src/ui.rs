@@ -1,3 +1,4 @@
+use crate::i18n::{label as localized, tr, Language};
 use crate::{
     appearance::{Appearance, Interval, Style, Theme},
     dialog,
@@ -15,6 +16,29 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
+
+const LANGUAGE: i32 = 84;
+const LANG_ZH: i32 = 85;
+const LANG_EN: i32 = 86;
+fn language_choice(id: i32) -> Option<Language> {
+    match id {
+        LANG_ZH => Some(Language::Chinese),
+        LANG_EN => Some(Language::English),
+        _ => None,
+    }
+}
+unsafe fn language_menu(current: Language) -> H {
+    let m = CreatePopupMenu();
+    for (id, name) in [(LANG_ZH, "简体中文"), (LANG_EN, "English")] {
+        let flags = if language_choice(id) == Some(current) {
+            8
+        } else {
+            0
+        };
+        AppendMenuW(m, flags, id as usize, wide(name).as_ptr());
+    }
+    m
+}
 
 const TRAY: u32 = 0x8001;
 const MENU: u32 = 0x8002;
@@ -80,6 +104,9 @@ struct App {
     hover_at: Option<Instant>,
     leave_at: Option<Instant>,
     pinned: bool,
+    foreground: taskbar::Foreground,
+    layout_grace: taskbar::LayoutGrace,
+    last_slot: Option<Rect>,
     last_position: Option<Rect>,
     last_tick: Instant,
     shown_at: Instant,
@@ -142,14 +169,10 @@ fn icon(level: Level, dark: bool) -> H {
 }
 
 impl App {
-    fn new(widget: H, panel: H, offline: bool) -> Self {
+    fn new(widget: H, panel: H, offline: bool, appearance: Appearance) -> Self {
         let now = Instant::now();
         let (tx, rx) = mpsc::channel();
-        let appearance = if offline {
-            Appearance::default()
-        } else {
-            Appearance::load()
-        };
+
         Self {
             journal: (!offline).then(|| Journal::start(!appearance.pause_logs, appearance.vpn)),
             widget_visible: None,
@@ -182,6 +205,9 @@ impl App {
             hover_at: None,
             leave_at: None,
             pinned: false,
+            foreground: Default::default(),
+            layout_grace: Default::default(),
+            last_slot: None,
             last_position: None,
             last_tick: now,
             shown_at: now,
@@ -199,7 +225,7 @@ impl App {
         if let Some(msg) = notice {
             d.flags |= 16;
             d.info_flags = 1 | 0x10;
-            copy_text(&mut d.title, "Codex 连接助手");
+            copy_text(&mut d.title, tr("Codex 连接助手", "Codex Link"));
             copy_text(&mut d.info, msg);
         }
         unsafe {
@@ -295,6 +321,15 @@ impl App {
                 Event::Layout(shell, buttons) => {
                     self.scan_busy = false;
                     if shell == self.shell {
+                        if buttons.is_empty() {
+                            // A transient UIA failure should not cost an entire scan interval.
+                            self.next_scan = Instant::now()
+                                + if self.buttons.is_empty() {
+                                    Duration::from_secs(2)
+                                } else {
+                                    Duration::from_millis(100)
+                                };
+                        }
                         self.buttons = buttons;
                     }
                     continue;
@@ -309,9 +344,15 @@ impl App {
                     let changed = previous.title != current.title;
                     let title = current.title;
                     if !down && current.level == Level::Down {
-                        notice = Some("连续 3 次无法连接 ChatGPT，请检查网络和代理。");
+                        notice = Some(tr(
+                            "连续 3 次无法连接 ChatGPT，请检查网络和代理。",
+                            "Three ChatGPT checks failed. Check your network and proxy.",
+                        ));
                     } else if down && sample.success() {
-                        notice = Some("ChatGPT 网络连接已恢复。");
+                        notice = Some(tr(
+                            "ChatGPT 网络连接已恢复。",
+                            "ChatGPT is reachable again.",
+                        ));
                     }
                     self.log(Log::measurement(&reading, Some(current)));
                     if changed {
@@ -328,7 +369,7 @@ impl App {
                     self.view.dialogue = Some((status, elapsed, Instant::now()));
                     self.view.verifying = false;
                     if !visible(self.panel) {
-                        notice = Some(status.label());
+                        notice = Some(localized(status.label()));
                     }
                 }
             }
@@ -337,13 +378,14 @@ impl App {
     }
 
     fn position(&mut self, now: Instant) {
-        let (shell, bar, dpi) = match taskbar::geometry() {
+        let (shell, bar, dpi) = match taskbar::geometry(&mut self.foreground) {
             Ok(layout) => layout,
             Err(reason) => {
                 if visible(self.widget) {
                     hide(self.widget);
                 }
                 self.visibility(reason);
+                self.last_slot = None;
                 self.last_position = None;
                 if !self.pinned {
                     self.close();
@@ -357,6 +399,9 @@ impl App {
             self.shell = shell;
             self.dpi = dpi;
             self.close();
+        }
+        if self.foreground.changed && !self.scan_busy {
+            self.next_scan = now;
         }
         let scan = now >= self.next_scan && !self.scan_busy;
         if scan {
@@ -384,10 +429,28 @@ impl App {
         } else {
             None
         };
+        let missing = self.overlay && self.buttons.is_empty();
+        let target = if self.layout_grace.retain(now, missing) {
+            self.last_slot
+                .filter(|r| r.l >= bar.l && r.r <= bar.r && r.t >= bar.t && r.b <= bar.b)
+        } else {
+            target
+        };
+        self.last_slot = target;
+        let mut retry = false;
+        let target = target.map(|slot| {
+            let (r, refresh) = self
+                .foreground
+                .placement(self.widget, shell, bar, dpi, slot);
+            retry = refresh;
+            r
+        });
         if let Some(r) = target {
-            if self.last_position != Some(r)
+            if retry
+                || self.last_position != Some(r)
                 || !visible(self.widget)
                 || scan
+                || self.foreground.changed
                 || unsafe { GetForegroundWindow() } == shell
             {
                 place(self.widget, r);
@@ -539,13 +602,24 @@ impl App {
             paint::LOG_DIR | paint::LOG_TODAY if !self.offline => {
                 self.close();
                 if !open_log(id == paint::LOG_TODAY) {
-                    self.tray(Some("日志暂时无法打开，请检查文件是否已生成及目录权限。"));
+                    self.tray(Some(tr(
+                        "日志暂时无法打开，请检查文件是否已生成及目录权限。",
+                        "Cannot open the log. Check that the file exists and you have access.",
+                    )));
                 }
             }
             _ => {
                 let before = self.view.appearance;
                 if select_appearance(&mut self.view.appearance, id) {
                     let settings = self.view.appearance;
+                    if before.language != settings.language {
+                        settings.language.apply();
+                        let title = wide(tr("Codex 连接助手", "Codex Link"));
+                        unsafe {
+                            SetWindowTextW(self.widget, title.as_ptr());
+                            SetWindowTextW(self.panel, title.as_ptr());
+                        }
+                    }
                     if before.interval != settings.interval {
                         self.next_net = Instant::now();
                         self.next_ws = self.next_net;
@@ -557,7 +631,10 @@ impl App {
                     }
                     self.update(None);
                     if !self.offline && self.view.appearance.save().is_err() {
-                        self.tray(Some("设置已生效，但无法保存。请检查本地目录权限。"));
+                        self.tray(Some(tr(
+                            "设置已生效，但无法保存。请检查本地目录权限。",
+                            "Settings applied but could not be saved. Check folder permissions.",
+                        )));
                     }
                 }
             }
@@ -711,6 +788,8 @@ fn select_appearance(a: &mut Appearance, id: i32) -> bool {
         a.theme = theme;
     } else if let Some(&(_, interval)) = INTERVALS.iter().find(|item| item.0 == id) {
         a.interval = interval;
+    } else if let Some(language) = language_choice(id) {
+        a.language = language;
     } else if id == VPN {
         a.vpn = !a.vpn;
     } else if id == LOGGING {
@@ -734,12 +813,12 @@ unsafe fn appearance_menu(a: Appearance) -> H {
     let m = CreatePopupMenu();
     for (id, label, style) in STYLES {
         let flags = if a.style == style { 8 } else { 0 };
-        AppendMenuW(m, flags, id as usize, wide(label).as_ptr());
+        AppendMenuW(m, flags, id as usize, wide(localized(label)).as_ptr());
     }
     AppendMenuW(m, 0x800, 0, null());
     for (id, label, theme) in THEMES {
         let flags = if a.theme == theme { 8 } else { 0 };
-        AppendMenuW(m, flags, id as usize, wide(label).as_ptr());
+        AppendMenuW(m, flags, id as usize, wide(localized(label)).as_ptr());
     }
     m
 }
@@ -756,22 +835,30 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
         };
         let m = CreatePopupMenu();
         for (id, label) in [
-            (4, "连接详情"),
-            (1, "重新检测"),
-            (11, "自动检测频率"),
-            (VPN, "读取 GlobalProtect 状态与日志"),
-            (LOGGING, "写入本地日志"),
-            (paint::LOG_TODAY, "查看今日日志"),
-            (paint::LOG_DIR, "打开日志目录"),
+            (4, tr("连接详情", "Connection details")),
+            (1, tr("重新检测", "Check again")),
+            (11, tr("自动检测频率", "Check interval")),
+            (
+                VPN,
+                tr(
+                    "读取 GlobalProtect 状态与日志",
+                    "Read GlobalProtect status and logs",
+                ),
+            ),
+            (LOGGING, tr("写入本地日志", "Enable local logging")),
+            (paint::LOG_TODAY, tr("查看今日日志", "View today's log")),
+            (paint::LOG_DIR, tr("打开日志目录", "Open log folder")),
             (0, ""),
-            (10, "外观"),
-            (5, "任务栏显示"),
-            (6, "恢复默认位置"),
+            (10, tr("外观", "Appearance")),
+            (LANGUAGE, "语言 / Language"),
+            (5, tr("任务栏显示", "Show on taskbar")),
+            (6, tr("恢复默认位置", "Reset position")),
             (0, ""),
-            (7, "退出 Codex Link"),
+            (7, tr("退出 Codex Link", "Exit Codex Link")),
         ] {
             let (flags, item) = match id {
                 0 => (0x800, 0),
+                LANGUAGE => (0x10, language_menu(appearance.language) as usize),
                 10 => (0x10, appearance_menu(appearance) as usize),
                 11 => (0x10, frequency_menu(appearance) as usize),
                 VPN if appearance.vpn => (8, id as usize),
@@ -817,7 +904,7 @@ unsafe fn create(class: &str, panel: bool) -> H {
     let hwnd = CreateWindowExW(
         ex,
         name.as_ptr(),
-        wide("Codex 连接助手").as_ptr(),
+        wide(tr("Codex 连接助手", "Codex Link")).as_ptr(),
         0x80000000,
         0,
         0,
@@ -835,12 +922,18 @@ unsafe fn create(class: &str, panel: bool) -> H {
 }
 unsafe fn start(offline: bool) -> Option<(H, H)> {
     SetProcessDpiAwarenessContext(-4);
+    let appearance = if offline {
+        Appearance::default()
+    } else {
+        Appearance::load()
+    };
+    appearance.language.apply();
     let widget = create(WIDGET, false);
     let panel = create(PANEL, true);
     if widget == 0 || panel == 0 {
         return None;
     }
-    let mut app = App::new(widget, panel, offline);
+    let mut app = App::new(widget, panel, offline, appearance);
     app.tray(None);
     APP.with(|a| *a.borrow_mut() = Some(app));
     SetTimer(widget, 1, 250, 0);
@@ -861,7 +954,8 @@ pub fn run() {
             if other != 0 {
                 PostMessageW(other, OPEN, 0, 0);
             } else if FindWindowW(wide("CodexLink.Network.Monitor.v1").as_ptr(), null()) != 0 {
-                MessageBoxW(0,wide("旧版 Codex Link 正在运行。请先右键单击旧版悬窗或托盘图标，选择“退出 Codex Link”，再打开新版。").as_ptr(),wide(crate::VERSION_LABEL).as_ptr(),64);
+                Appearance::load().language.apply();
+                MessageBoxW(0,wide(tr("旧版 Codex Link 正在运行。请先右键单击旧版悬窗或托盘图标，选择“退出 Codex Link”，再打开新版。", "An older version is running. Exit it from the widget or tray menu before opening Codex Link.")).as_ptr(),wide(crate::VERSION_LABEL).as_ptr(),64);
             }
             CloseHandle(mutex);
             return;
@@ -876,7 +970,11 @@ pub fn run() {
         } else {
             MessageBoxW(
                 0,
-                wide("无法创建任务栏窗口").as_ptr(),
+                wide(tr(
+                    "无法创建任务栏窗口",
+                    "Could not create the taskbar window.",
+                ))
+                .as_ptr(),
                 wide("Codex Link").as_ptr(),
                 16,
             );
@@ -894,7 +992,6 @@ mod tests {
     #[link(name = "user32")]
     extern "system" {
         fn PeekMessageW(msg: *mut Msg, h: H, a: u32, b: u32, remove: u32) -> i32;
-        fn WindowFromPoint(pt: Point) -> H;
         fn GetMenuState(menu: H, id: u32, flags: u32) -> u32;
     }
 
@@ -908,7 +1005,11 @@ mod tests {
         assert!(a.interval.period().is_none());
         assert!(select_appearance(&mut a, VPN));
         assert!(select_appearance(&mut a, LOGGING));
+        assert!(select_appearance(&mut a, LANG_EN));
+        assert_eq!(a.language, Language::English);
         assert!(a.vpn && a.pause_logs && a.interval.period().is_none());
+        assert!(select_appearance(&mut a, LANG_ZH));
+        assert_eq!(a.language, Language::Chinese);
         assert!(select_appearance(&mut a, 40));
         assert!(a.interval.period().is_some());
     }
@@ -1019,7 +1120,19 @@ mod tests {
             a.update(None);
         });
         pump(1200);
+        access(|a| {
+            a.action(LANG_EN);
+            assert!(crate::i18n::english());
+            assert_eq!(a.view.appearance.language, Language::English);
+        })
+        .unwrap();
+        pump(200);
         check_window(w);
+        access(|a| {
+            a.action(LANG_ZH);
+            assert!(!crate::i18n::english());
+        })
+        .unwrap();
         let geometry = rect(w);
         for (style_id, _, style) in STYLES {
             for (theme_id, _, theme) in THEMES {

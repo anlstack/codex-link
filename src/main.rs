@@ -3,6 +3,7 @@
 mod appearance;
 mod dialog;
 mod gateway;
+mod i18n;
 mod journal;
 mod link;
 mod paint;

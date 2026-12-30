@@ -14,7 +14,15 @@
   <img src="assets/verification.png" width="47%" alt="开启可选 VPN 状态及模拟对话验证">
 </p>
 
-截图使用程序自身的绘图代码和模拟数据，界面为简体中文。
+截图使用程序自身的绘图代码和模拟数据。[查看英文界面](README_EN.md)
+
+## 切换语言
+
+首次运行默认使用简体中文。右键单击任务栏小窗或托盘图标，选择 **语言 / Language → English** 即可切换英文。选择 **简体中文** 可切回。设置立即生效并在下次启动时保留。历史记录和 CSV 列名保持不变。
+
+## 开始菜单与搜索
+
+打开开始菜单或系统搜索时，如果任务栏挡住了小窗，小窗会在空间允许时临时移到菜单旁的空白区域。关闭菜单后回到任务栏原位。主屏上运行全屏应用或任务栏收起时，小窗仍自动隐藏。
 
 ## 快速开始
 
@@ -23,10 +31,10 @@
 3. 若旧版还在运行，先通过托盘菜单退出旧版，再双击新文件。任务栏空间不足时可通过通知区域的托盘图标打开。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\CodexLink-v0.4.0-windows-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\CodexLink-v0.5.0-windows-x64.exe
 ```
 
-示例使用 v0.4.0，其他版本请替换文件名。
+示例使用 v0.5.0，其他版本请替换文件名。
 
 ## 哪些操作会联网
 
@@ -55,7 +63,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\CodexLink-v0.4.0-windows-x64.exe
 
 ## 编译与测试
 
-面向 Windows 10 / 11 x64，使用稳定版 Rust 和对应的链接器，无第三方 Rust crate 依赖。v0.4.0 在本机 Windows GNU 工具链下构建为 486.5 KiB，其他工具链的体积可能不同。
+面向 Windows 10 / 11 x64，使用稳定版 Rust 和对应的链接器，无第三方 Rust crate 依赖。不同工具链生成的 EXE 大小可能不同。
 
 ```powershell
 cargo test --locked --offline

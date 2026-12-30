@@ -131,7 +131,11 @@ extern "system" {
     pub fn SetWindowTextW(hwnd: H, title: *const u16) -> i32;
     pub fn GetWindowThreadProcessId(window: H, pid: *mut u32) -> u32;
     pub fn WindowFromPoint(pt: Point) -> H;
+    pub fn SetWindowLongPtrW(h: H, index: i32, value: H) -> H;
     pub fn IsChild(parent: H, child: H) -> i32;
+    #[cfg(test)]
+    pub fn GetWindow(h: H, cmd: u32) -> H;
+    pub fn IsWindow(h: H) -> i32;
     pub fn GetForegroundWindow() -> H;
     pub fn GetCursorPos(p: *mut Point) -> i32;
     pub fn GetAsyncKeyState(key: i32) -> i16;

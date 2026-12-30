@@ -50,6 +50,7 @@ pub struct Appearance {
     pub interval: Interval,
     pub vpn: bool,
     pub pause_logs: bool,
+    pub retention: crate::retention::Retention,
     pub style: Style,
     pub theme: Theme,
 }
@@ -71,7 +72,7 @@ impl Appearance {
 
     pub fn load() -> Self {
         Self::path()
-            .and_then(|path| fs::read_to_string(path).ok())
+            .map(|path| crate::retention::load_preferences(&path))
             .map(|raw| Self::parse(&raw))
             .unwrap_or_default()
     }
@@ -95,6 +96,7 @@ impl Appearance {
                 ("interval", "300") => settings.interval = Interval::Slow,
                 ("interval", "manual") => settings.interval = Interval::Manual,
                 ("vpn", v) => settings.vpn = v == "true",
+                ("retention_days", v) => settings.retention = crate::retention::Retention::parse(v),
                 ("logging", v) => settings.pause_logs = v == "false",
                 _ => {}
             }
@@ -118,8 +120,8 @@ impl Appearance {
             .period()
             .map_or_else(|| "manual".to_string(), |d| d.as_secs().to_string());
         format!(
-            "language={}\r\nstyle={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\n",
-            self.language.code(), self.vpn, !self.pause_logs
+            "language={}\r\nstyle={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\nretention_days={}\r\n",
+            self.language.code(), self.vpn, !self.pause_logs,self.retention.days()
         )
     }
 
@@ -170,6 +172,7 @@ mod tests {
                 interval,
                 vpn: true,
                 pause_logs: true,
+                retention: crate::retention::Retention::Month,
                 ..old
             };
             assert_eq!(Appearance::parse(&a.encode()), a);

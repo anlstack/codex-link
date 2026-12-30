@@ -22,7 +22,7 @@ The app starts in Simplified Chinese. Right-click the widget or its notification
 
 ## Start and Search
 
-If Windows raises the taskbar above the widget, the widget temporarily moves to a free area beside Start or Search when space permits. Closing the menu restores its taskbar position. Fullscreen apps on the primary display and a hidden taskbar still hide the widget.
+The widget stays in its taskbar slot when you open or close Start or Search. Fullscreen apps on the primary display and a hidden taskbar still hide the widget.
 
 ## Quick start
 
@@ -31,10 +31,10 @@ If Windows raises the taskbar above the widget, the widget temporarily moves to 
 3. Exit any older instance using the tray menu, then double-click the executable. If the taskbar is full, use the notification area icon.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\CodexLink-v0.5.0-windows-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\CodexLink-v0.6.0-windows-x64.exe
 ```
 
-Example for v0.5.0. Adjust the file name for other releases.
+Example for v0.6.0. Adjust the file name for other releases.
 
 ## When the app goes online
 
@@ -58,8 +58,15 @@ The app looks under `.vscode`, `.vscode-insiders` and `.cursor` in your user dir
 
 - **Read GlobalProtect status and logs** is off by default. Enabling it checks the PanGPS service and reads available `PanGPS.log` entries to identify known tunnel events and timestamps. The panel shows the probe interval if the service is absent. Enable this only where permitted.
 - Settings live in `%LOCALAPPDATA%\CodexLink\appearance.ini`. Daily CSVs under `%LOCALAPPDATA%\CodexLink\logs` may include timestamps, connection type, signal, response codes, timings, verification outcomes and optional tunnel status. The app's CSVs exclude full conversations and raw VPN log lines.
-- Uncheck **Enable local logging** to pause new CSV writes. This is independent of automatic probes and VPN monitoring. Existing files are retained without automatic cleanup. Review them before sharing.
+- Uncheck **Enable local logging** to pause new CSV writes. This is independent of automatic probes and VPN monitoring. Review them before sharing.
 - Use Ctrl + drag to reposition the widget. Right-click for appearance options or **Exit Codex Link** to quit.
+
+## Log retention
+
+Right-click the widget or tray icon and choose **Log retention**. A fresh installation keeps 7 calendar days including today. Upgrades keep a saved policy. When older settings or a log directory exist without a policy, automatic deletion stays off.
+
+- Choose **Keep 7 days**, **Keep 30 days** or **Never auto-delete**. Enabling deletion or shortening the period requires confirmation. The app checks at startup, on local date changes and when the policy changes. Pausing new writes has no effect on retention.
+- **Delete logs before today…** asks before permanently deleting older CSVs with recognized filenames and headers in this app's log folder. Today's files, active records and unrelated files stay in place. Back up important logs outside the folder first.
 
 ## Build and test
 
@@ -78,3 +85,14 @@ cargo test --locked --offline preview_png -- --ignored
 ```
 
 [MIT License](LICENSE) · © 2026 anlstack
+
+## Pre-release checks
+
+After staging the intended files, run these commands from the repository root in PowerShell. Use the second command after committing and building. Adjust the binary path if necessary.
+
+```powershell
+.\scripts\check-privacy.ps1
+.\scripts\check-privacy.ps1 -CheckCommit -Binary .\target\release\codex-link.exe
+```
+
+Tag builds scan tracked files, commit metadata and the release executable. Common local files, user paths, private email addresses, credentials and conversation indicators stop packaging. The checks cannot undo a public push or read text in screenshots. Review the index and images before pushing.

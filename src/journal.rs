@@ -278,6 +278,8 @@ impl Writer {
 }
 
 enum Request {
+    Retain(crate::retention::Retention),
+    Clean(Sender<crate::retention::Outcome>),
     Record(Event),
     Settings { logging: bool, vpn: bool },
 }
@@ -290,6 +292,12 @@ pub struct Journal {
 impl Journal {
     pub fn start(logging: bool, vpn: bool) -> Self {
         Self::at(directory(), logging, vpn)
+    }
+    pub fn retain(&self, policy: crate::retention::Retention) {
+        let _ = self.tx.send(Request::Retain(policy));
+    }
+    pub fn clean(&self, reply: Sender<crate::retention::Outcome>) {
+        let _ = self.tx.send(Request::Clean(reply));
     }
     pub fn configure(&self, logging: bool, vpn: bool) {
         let _ = self.tx.send(Request::Settings { logging, vpn });
@@ -330,6 +338,7 @@ fn monitor(
     let watch = Watch::new();
     let mut gp = Tracker::new();
     let mut writer = Writer::default();
+    let mut schedule = crate::retention::Schedule::default();
     let mut last = Report::default();
     let mut next = Instant::now();
     let mut incoming = Some(Event::new("程序启动", crate::VERSION_LABEL));
@@ -350,6 +359,9 @@ fn monitor(
                 ready: true,
             };
             let now = clock(SystemTime::now());
+            schedule.run(dir.as_deref(), &now.day, false, |day| {
+                writer.pending.iter().any(|r| r.day == day)
+            });
             let mut record = |e| {
                 if logging {
                     writer.enqueue(encode(e, current, &now));
@@ -392,6 +404,18 @@ fn monitor(
         }
         incoming = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(Request::Record(e)) => Some(e),
+            Ok(Request::Retain(policy)) => {
+                schedule.policy = policy;
+                next = Instant::now();
+                None
+            }
+            Ok(Request::Clean(reply)) => {
+                let today = clock(SystemTime::now()).day;
+                let _ = reply.send(schedule.run(dir.as_deref(), &today, true, |day| {
+                    writer.pending.iter().any(|r| r.day == day)
+                }));
+                None
+            }
             Ok(Request::Settings {
                 logging: enabled,
                 vpn: inspect,

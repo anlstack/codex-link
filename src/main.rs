@@ -9,6 +9,7 @@ mod link;
 mod paint;
 mod probe;
 mod quality;
+mod retention;
 mod taskbar;
 mod ui;
 mod win;

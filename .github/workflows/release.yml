@@ -16,6 +16,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check tracked files and commit privacy
+        shell: pwsh
+        run: |
+          ./scripts/check-privacy.ps1 -SelfTest
+          ./scripts/check-privacy.ps1 -CheckCommit
+
       - name: Check that the tag matches Cargo.toml
         shell: pwsh
         run: |
@@ -31,6 +37,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
           cargo build --release --locked --offline
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+      - name: Check release binary for embedded private data
+        shell: pwsh
+        run: ./scripts/check-privacy.ps1 -Binary 'target/release/codex-link.exe'
 
       - name: Package the binary and create a draft
         shell: pwsh

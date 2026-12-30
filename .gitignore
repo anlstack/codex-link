@@ -16,3 +16,34 @@ Thumbs.db
 Desktop.ini
 /SHA256SUMS.txt
 /LICENSE.txt
+# Local logs, build outputs and credentials
+logs/
+log/
+target/
+*.log.*
+*.d
+*.dll
+*.dmp
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+*.pem
+*.p12
+*.pfx
+*.key
+*.zip
+*.7z
+*.tar.gz
+auth.json
+credentials.*
+secrets.*
+# Local agent state and conversation exports
+.codex/
+.claude/
+.cursor/
+sessions/
+*.jsonl
+*.ndjson
+AGENTS.md
+CLAUDE.md

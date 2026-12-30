@@ -53,19 +53,18 @@ fn covers_screen(r: Rect, screen: Rect) -> bool {
     r.l <= screen.l && r.t <= screen.t && r.r >= screen.r && r.b >= screen.b
 }
 
-const SECOND_SLOT: bool = false;
 #[derive(Default)]
 pub struct Foreground {
     owner: Option<(H, u32, bool, bool)>,
+    pub popup: bool,
     pub changed: bool,
-    popup: Option<Rect>,
-    restoring: Option<std::time::Instant>,
-    lifted: bool,
+    z_attempts: u8,
+    suspended_slot: Option<Rect>,
+    closed_at: Option<std::time::Instant>,
 }
 
 impl Foreground {
     fn fullscreen(&mut self, fg: H, tray: H, screen: Rect) -> bool {
-        let was_popup = self.popup.is_some();
         let bounds = rect(fg);
         let full = covers_screen(bounds, screen);
         let mut pid = 0;
@@ -91,87 +90,72 @@ impl Foreground {
             }
         };
         self.owner = Some((fg, pid, desktop, popup));
-        self.popup = popup.then_some(bounds);
-        self.changed = was_popup != popup;
-        if self.changed {
-            self.lifted = false;
-            self.restoring = (!popup).then(std::time::Instant::now);
-        }
+        self.transition(popup, std::time::Instant::now());
         fg != 0 && fg != tray && full && !desktop && !popup
     }
 
-    pub fn placement(
-        &mut self,
-        widget: H,
-        tray: H,
+    fn transition(&mut self, popup: bool, now: std::time::Instant) {
+        self.changed = self.popup != popup;
+        self.popup = popup;
+        if self.changed {
+            self.z_attempts = 0;
+            self.closed_at = (!popup).then_some(now);
+        }
+    }
+
+    // The widgets wake up on separate timers. Keep their distinct slots
+    // while a fullscreen window or a hidden taskbar suspends both of them.
+    pub fn suspend(&mut self, slot: Option<Rect>) {
+        if slot.is_some() {
+            self.suspended_slot = slot;
+        }
+    }
+
+    pub fn resume(&mut self, now: std::time::Instant, layout_changed: bool) -> Option<Rect> {
+        let slot = self.suspended_slot.take()?;
+        if layout_changed {
+            return None;
+        }
+        self.closed_at = Some(now);
+        self.z_attempts = 0;
+        Some(slot)
+    }
+
+    // Never fight a persistent system overlay. A successful hit-test
+    // rearms this for a subsequent, independent obstruction.
+    pub fn retry_z_order(&mut self, blocked: bool) -> bool {
+        if !blocked {
+            self.z_attempts = 0;
+            return false;
+        }
+        if self.z_attempts >= 3 {
+            return false;
+        }
+        self.z_attempts += 1;
+        true
+    }
+
+    // Keep the last screen-space slot while Start/Search animates. The two
+    // apps tick independently, so a transient UIA gap must not free a slot.
+    pub fn locked_slot(
+        &self,
+        now: std::time::Instant,
         bar: Rect,
-        dpi: i32,
-        slot: Rect,
-    ) -> (Rect, bool) {
-        let retry = self
-            .restoring
-            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2));
-        if self.popup.is_none() && !retry {
-            return (slot, false);
-        }
-        let point = Point {
-            x: slot.l + slot.w() / 2,
-            y: slot.t + slot.h() / 2,
-        };
-        let hit = unsafe { WindowFromPoint(point) };
-        let covered = hit != widget && (hit == tray || unsafe { IsChild(tray, hit) } != 0);
-        if let Some(menu) = self.popup {
-            // Some shells promote the taskbar above every ordinary topmost
-            // window. Use a separate lane only while the widget is covered.
-            self.lifted |= covered;
-            if self.lifted {
-                return (above_bar(bar, menu, dpi, slot), false);
-            }
-        }
-        (slot, retry && covered)
+        previous: Option<Rect>,
+    ) -> Option<Rect> {
+        previous.filter(|&slot| self.hold(now) && in_bar(bar, slot))
+    }
+
+    pub fn hold(&self, now: std::time::Instant) -> bool {
+        self.popup
+            || self.closed_at.is_some_and(|t| {
+                now.saturating_duration_since(t) < std::time::Duration::from_millis(500)
+            })
     }
 }
 
-// Both apps reserve the same two slots. If there is no room beside Start,
-// split across its sides or stack in the wider margin. Never move the anchor.
-fn above_bar(bar: Rect, menu: Rect, dpi: i32, slot: Rect) -> Rect {
-    let gap = px(8, dpi);
-    let first = px(208, dpi);
-    let second = px(188, dpi);
-    let pair = first + second + gap;
-    let offset = if SECOND_SLOT { first + gap } else { 0 };
-    let mut y = bar.t - gap - slot.h();
-    let left = (menu.l - bar.l - 2 * gap).max(0);
-    let right = (bar.r - menu.r - 2 * gap).max(0);
-    let x = if left >= pair {
-        menu.l - gap - pair + offset
-    } else if right >= pair {
-        menu.r + gap + offset
-    } else if left >= first && right >= second {
-        if SECOND_SLOT {
-            menu.r + gap
-        } else {
-            menu.l - gap - first
-        }
-    } else if left.max(right) >= slot.w() {
-        if SECOND_SLOT {
-            y -= gap + slot.h();
-        }
-        if left >= right {
-            bar.l + gap
-        } else {
-            bar.r - gap - slot.w()
-        }
-    } else if menu.t >= slot.h() + 2 * gap {
-        y = menu.t - gap - slot.h();
-        bar.l + gap + offset
-    } else {
-        return slot;
-    };
-    if y < 0 || x < bar.l || x + slot.w() > bar.r {
-        return slot;
-    }
-    Rect::xywh(x, y, slot.w(), slot.h())
+pub fn in_bar(bar: Rect, slot: Rect) -> bool {
+    slot.l >= bar.l && slot.r <= bar.r && slot.t >= bar.t && slot.b <= bar.b
 }
 
 // Bridge one short UI Automation outage, but never cover known controls,
@@ -392,28 +376,73 @@ mod tests {
         assert!(!shell_surface("OtherWindow", ""));
     }
     #[test]
-    fn temporary_slots_clear_start_and_the_taskbar() {
+    fn start_and_search_preserve_two_distinct_slots() {
+        use std::time::{Duration, Instant};
         for dpi in [96, 120, 144, 192] {
-            for (width, left, right) in [
-                (1920, 560, 1360),
-                (1366, 283, 1083),
-                (1440, 0, 800),
-                (1200, 0, 800),
+            let bar = Rect::xywh(0, px(1152, dpi), px(1920, dpi), px(48, dpi));
+            let first = Rect::xywh(px(165, dpi), bar.t + px(3, dpi), px(208, dpi), px(42, dpi));
+            let second = Rect::xywh(first.r + px(7, dpi), first.t, px(188, dpi), first.h());
+            let mut fg = Foreground::default();
+            let start = Instant::now();
+            let mut slots = [first, second];
+            for (ms, open) in [
+                (0, true),
+                (250, true),
+                (1000, true),
+                (1250, false),
+                (1500, false),
+                (1550, true),
+                (2000, false),
             ] {
-                let bar = Rect::xywh(0, px(880, dpi), px(width, dpi), px(48, dpi));
-                let menu = Rect::xywh(
-                    px(left, dpi),
-                    px(140, dpi),
-                    px(right - left, dpi),
-                    px(740, dpi),
-                );
-                let slot = Rect::xywh(0, bar.t, px(FULL, dpi), px(HEIGHT, dpi));
-                let r = above_bar(bar, menu, dpi, slot);
-                assert!(r.l >= 0 && r.r <= bar.r && r.b < bar.t);
-                assert!(r.r <= menu.l || r.l >= menu.r || r.b <= menu.t);
+                let now = start + Duration::from_millis(ms);
+                fg.transition(open, now);
+                for slot in &mut slots {
+                    *slot = fg
+                        .locked_slot(now, bar, Some(*slot))
+                        .expect("lost taskbar position");
+                }
+                assert_eq!(slots, [first, second]);
+                assert!(slots[0].r < slots[1].l);
+                assert!(fg
+                    .locked_slot(now, Rect::xywh(0, 0, 500, 40), Some(first))
+                    .is_none());
             }
+            assert!(!fg.hold(start + Duration::from_millis(2500)));
         }
     }
+    #[test]
+    fn fullscreen_resume_keeps_slot_only_for_unchanged_layout() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let bar = Rect::xywh(0, 1152, 1920, 48);
+        let slot = Rect::xywh(380, 1155, 188, 42);
+        let mut fg = Foreground::default();
+        fg.suspend(Some(slot));
+        fg.suspend(None);
+        let restored = fg.resume(now, false);
+        assert_eq!(restored, Some(slot));
+        assert_eq!(
+            fg.locked_slot(now + Duration::from_millis(250), bar, restored),
+            Some(slot)
+        );
+        assert!(!fg.hold(now + Duration::from_millis(500)));
+        assert_eq!(fg.resume(now, false), None);
+        fg.suspend(Some(slot));
+        assert_eq!(fg.resume(now, true), None);
+        assert_eq!(fg.resume(now, false), None);
+    }
+
+    #[test]
+    fn z_order_repair_is_bounded_and_can_rearm() {
+        let mut fg = Foreground::default();
+        for _ in 0..3 {
+            assert!(fg.retry_z_order(true));
+        }
+        assert!(!fg.retry_z_order(true));
+        assert!(!fg.retry_z_order(false));
+        assert!(fg.retry_z_order(true));
+    }
+
     #[test]
     fn layout_grace_expires_and_resets() {
         use std::time::{Duration, Instant};

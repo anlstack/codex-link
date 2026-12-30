@@ -17,6 +17,75 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use crate::retention::{Outcome, Retention};
+const RETENTION: i32 = 91;
+const WEEK: i32 = 92;
+const MONTH: i32 = 93;
+const KEEP: i32 = 94;
+const CLEAN: i32 = 95;
+
+fn selected_retention(id: i32) -> Option<Retention> {
+    match id {
+        WEEK => Some(Retention::Week),
+        MONTH => Some(Retention::Month),
+        KEEP => Some(Retention::Keep),
+        _ => None,
+    }
+}
+
+unsafe fn retention_menu(current: Retention) -> H {
+    let m = CreatePopupMenu();
+    for (id, label) in [
+        (WEEK, tr("保留 7 天", "Keep 7 days")),
+        (MONTH, tr("保留 30 天", "Keep 30 days")),
+        (KEEP, tr("关闭自动清理", "Never auto-delete")),
+        (
+            CLEAN,
+            tr("清理今天以前的日志…", "Delete logs before today…"),
+        ),
+    ] {
+        if id == CLEAN {
+            AppendMenuW(m, 0x800, 0, null());
+        }
+        AppendMenuW(
+            m,
+            if selected_retention(id) == Some(current) {
+                8
+            } else {
+                0
+            },
+            id as usize,
+            wide(label).as_ptr(),
+        );
+    }
+    m
+}
+
+// Run modal dialogs outside the App borrow. Default to No for every deletion.
+unsafe fn confirm_cleanup(h: H, id: i32, current: Retention) -> bool {
+    let prompt=match id {
+        CLEAN=>tr("永久删除本软件今天以前的历史 CSV 日志？今天和正在写入的日志将保留。","Permanently delete this app's CSV logs from before today? Today's and active logs will be kept."),
+        WEEK if current!=Retention::Week=>tr("仅保留含今天在内的 7 天日志？将自动永久删除更早的本软件日志。","Keep 7 days including today? Older logs from this app will be permanently deleted automatically."),
+        MONTH if current==Retention::Keep=>tr("仅保留含今天在内的 30 天日志？将自动永久删除更早的本软件日志。","Keep 30 days including today? Older logs from this app will be permanently deleted automatically."),
+        _ => return true,
+    };
+    MessageBoxW(
+        h,
+        wide(prompt).as_ptr(),
+        wide(tr("日志保留", "Log retention")).as_ptr(),
+        0x124,
+    ) == 6
+}
+
+fn cleanup_notice(result: Outcome) -> String {
+    let Outcome { removed, failed } = result;
+    if crate::i18n::english() {
+        format!("Log files deleted: {removed}. Failed: {failed}.")
+    } else {
+        format!("已清理 {removed} 个日志文件，失败 {failed} 个。")
+    }
+}
+
 const LANGUAGE: i32 = 84;
 const LANG_ZH: i32 = 85;
 const LANG_EN: i32 = 86;
@@ -70,6 +139,7 @@ const VPN: i32 = 44;
 const LOGGING: i32 = 45;
 
 enum Event {
+    Cleaned(Outcome),
     Http(probe::Measurement),
     Ws(probe::Measurement),
     Layout(H, Vec<Rect>),
@@ -106,7 +176,7 @@ struct App {
     pinned: bool,
     foreground: taskbar::Foreground,
     layout_grace: taskbar::LayoutGrace,
-    last_slot: Option<Rect>,
+    last_bar: Rect,
     last_position: Option<Rect>,
     last_tick: Instant,
     shown_at: Instant,
@@ -174,7 +244,11 @@ impl App {
         let (tx, rx) = mpsc::channel();
 
         Self {
-            journal: (!offline).then(|| Journal::start(!appearance.pause_logs, appearance.vpn)),
+            journal: (!offline).then(|| {
+                let j = Journal::start(!appearance.pause_logs, appearance.vpn);
+                j.retain(appearance.retention);
+                j
+            }),
             widget_visible: None,
             detail_dpi: 96,
             widget,
@@ -207,7 +281,7 @@ impl App {
             pinned: false,
             foreground: Default::default(),
             layout_grace: Default::default(),
-            last_slot: None,
+            last_bar: Rect::default(),
             last_position: None,
             last_tick: now,
             shown_at: now,
@@ -318,6 +392,10 @@ impl App {
         while let Ok(event) = self.rx.try_recv() {
             let mut notice = None;
             match event {
+                Event::Cleaned(result) => {
+                    self.tray(Some(&cleanup_notice(result)));
+                    continue;
+                }
                 Event::Layout(shell, buttons) => {
                     self.scan_busy = false;
                     if shell == self.shell {
@@ -385,25 +463,46 @@ impl App {
                     hide(self.widget);
                 }
                 self.visibility(reason);
-                self.last_slot = None;
-                self.last_position = None;
+                self.foreground.suspend(self.last_position.take());
                 if !self.pinned {
                     self.close();
                 }
                 return;
             }
         };
-        if shell != self.shell || self.dpi != dpi {
+        let layout_changed = shell != self.shell || self.dpi != dpi || bar != self.last_bar;
+        if shell != self.shell {
+            // GWLP_HWNDPARENT assigns an owner to our WS_POPUP. It stays
+            // top-level, keeps screen coordinates and never modifies Explorer.
+            unsafe {
+                SetWindowLongPtrW(self.widget, -8, shell);
+            }
+        }
+        if layout_changed {
             self.next_scan = now;
             self.buttons.clear();
             self.shell = shell;
+            self.last_bar = bar;
+            self.last_position = None;
             self.dpi = dpi;
             self.close();
         }
-        if self.foreground.changed && !self.scan_busy {
-            self.next_scan = now;
+        let restored = self.foreground.resume(now, layout_changed);
+        if restored.is_some() {
+            self.last_position = restored;
         }
-        let scan = now >= self.next_scan && !self.scan_busy;
+        if !layout_changed
+            && (restored.is_some() || (self.foreground.changed && !self.foreground.popup))
+        {
+            self.next_scan = now + Duration::from_millis(500);
+        }
+        let enabled = self.overlay;
+        let locked = if enabled && self.drag.is_none() {
+            self.foreground.locked_slot(now, bar, self.last_position)
+        } else {
+            None
+        };
+        let scan = locked.is_none() && now >= self.next_scan && !self.scan_busy;
         if scan {
             self.scan_busy = true;
             self.next_scan = now + INTERVAL;
@@ -424,38 +523,45 @@ impl App {
                 }
             }
         }
-        let target = if self.overlay {
-            taskbar::fit(bar, dpi, &self.buttons, self.anchor)
-        } else {
+        let missing = enabled && self.buttons.is_empty() && locked.is_none();
+        let target = if !enabled {
             None
-        };
-        let missing = self.overlay && self.buttons.is_empty();
-        let target = if self.layout_grace.retain(now, missing) {
-            self.last_slot
-                .filter(|r| r.l >= bar.l && r.r <= bar.r && r.t >= bar.t && r.b <= bar.b)
+        } else if locked.is_some() {
+            locked
+        } else if self.layout_grace.retain(now, missing) {
+            self.last_position.filter(|&r| taskbar::in_bar(bar, r))
         } else {
-            target
+            taskbar::fit(bar, dpi, &self.buttons, self.anchor)
         };
-        self.last_slot = target;
-        let mut retry = false;
-        let target = target.map(|slot| {
-            let (r, refresh) = self
-                .foreground
-                .placement(self.widget, shell, bar, dpi, slot);
-            retry = refresh;
-            r
-        });
         if let Some(r) = target {
-            if retry
-                || self.last_position != Some(r)
-                || !visible(self.widget)
-                || scan
-                || self.foreground.changed
-                || unsafe { GetForegroundWindow() } == shell
-            {
+            if self.last_position != Some(r) || !visible(self.widget) {
                 place(self.widget, r);
                 if self.last_position != Some(r) {
                     repaint(self.widget);
+                }
+            } else if self.foreground.hold(now) || scan {
+                // A second topmost popup can leave the taskbar above its
+                // owned widgets. Repair only the Z order, without activation.
+                let hit = unsafe {
+                    WindowFromPoint(Point {
+                        x: r.l + r.w() / 2,
+                        y: r.t + r.h() / 2,
+                    })
+                };
+                let blocked = hit == shell || (hit != 0 && unsafe { IsChild(shell, hit) } != 0);
+                if self.foreground.retry_z_order(blocked) {
+                    const KEEP_POSITION_AND_FOCUS: u32 = 0x0001 | 0x0002 | 0x0010;
+                    unsafe {
+                        SetWindowPos(
+                            self.widget,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            KEEP_POSITION_AND_FOCUS,
+                        );
+                    }
                 }
             }
         } else if visible(self.widget) {
@@ -525,7 +631,8 @@ impl App {
     }
 
     fn hover(&mut self, now: Instant) {
-        if self.in_menu {
+        if self.in_menu || self.foreground.popup {
+            self.hover_at = None;
             return;
         }
         let p = cursor();
@@ -564,6 +671,18 @@ impl App {
     }
 
     fn tick(&mut self) {
+        // The independent panel owns the timer so a recreated taskbar can
+        // take its owned popup away without stopping the sampler or UI.
+        if self.widget == 0 || unsafe { IsWindow(self.widget) } == 0 {
+            self.widget = unsafe { create(WIDGET, false) };
+            if self.widget == 0 {
+                return;
+            }
+            self.shell = 0;
+            self.last_position = None;
+            self.tray_installed = false;
+            self.tray(None);
+        }
         self.receive();
         let now = Instant::now();
         if !self.offline {
@@ -582,6 +701,38 @@ impl App {
 
     fn action(&mut self, id: i32) {
         match id {
+            WEEK | MONTH | KEEP => {
+                let Some(policy) = selected_retention(id) else {
+                    return;
+                };
+                let mut next = self.view.appearance;
+                next.retention = policy;
+                if let Some(worker) = &self.journal {
+                    if !cfg!(test) && next.save().is_err() {
+                        self.tray(Some(tr(
+                            "无法保存，日志保留设置未更改。",
+                            "Could not save. Retention has not changed.",
+                        )));
+                        return;
+                    }
+                    worker.retain(policy);
+                }
+                self.view.appearance = next;
+            }
+            CLEAN => {
+                if let Some(worker) = &self.journal {
+                    let (send, recv) = mpsc::channel();
+                    worker.clean(send);
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        let outcome = recv.recv().unwrap_or(Outcome {
+                            removed: 0,
+                            failed: 1,
+                        });
+                        let _ = tx.send(Event::Cleaned(outcome));
+                    });
+                }
+            }
             paint::REFRESH => self.network(true),
             paint::VERIFY => self.verify(),
             paint::CLOSE => self.close(),
@@ -644,6 +795,7 @@ impl App {
     unsafe fn message(&mut self, h: H, msg: u32, w: usize, l: isize) -> Option<isize> {
         let panel = h == self.panel;
         if msg == self.taskbar_msg && msg != 0 {
+            self.shell = 0;
             self.tray_installed = false;
             self.next_scan = Instant::now();
             self.tray(None);
@@ -657,7 +809,11 @@ impl App {
                 &self.view,
             ),
             0x0014 => return Some(1),
-            0x0113 if !panel => self.tick(),
+            0x0113 if panel && w == 1 => self.tick(),
+            0x0082 if h == self.widget => {
+                self.widget = 0;
+                return None;
+            }
             0x001a | 0x031a | 0x007e | 0x02e0 => {
                 self.view.dark = dark_mode();
                 self.next_scan = Instant::now();
@@ -846,6 +1002,7 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
                 ),
             ),
             (LOGGING, tr("写入本地日志", "Enable local logging")),
+            (RETENTION, tr("日志保留", "Log retention")),
             (paint::LOG_TODAY, tr("查看今日日志", "View today's log")),
             (paint::LOG_DIR, tr("打开日志目录", "Open log folder")),
             (0, ""),
@@ -859,6 +1016,7 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
             let (flags, item) = match id {
                 0 => (0x800, 0),
                 LANGUAGE => (0x10, language_menu(appearance.language) as usize),
+                RETENTION => (0x10, retention_menu(appearance.retention) as usize),
                 10 => (0x10, appearance_menu(appearance) as usize),
                 11 => (0x10, frequency_menu(appearance) as usize),
                 VPN if appearance.vpn => (8, id as usize),
@@ -872,6 +1030,11 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
         SetForegroundWindow(h);
         let id = TrackPopupMenu(m, 0x100 | 2 | 0x20, p.x, p.y, 0, h, null());
         DestroyMenu(m);
+        let id = if confirm_cleanup(h, id, appearance.retention) {
+            id
+        } else {
+            0
+        };
         PostMessageW(h, 0, 0, 0);
         access(|a| {
             a.in_menu = false;
@@ -936,11 +1099,15 @@ unsafe fn start(offline: bool) -> Option<(H, H)> {
     let mut app = App::new(widget, panel, offline, appearance);
     app.tray(None);
     APP.with(|a| *a.borrow_mut() = Some(app));
-    SetTimer(widget, 1, 250, 0);
+    if SetTimer(panel, 1, 250, 0) == 0 {
+        finish(widget, panel);
+        return None;
+    }
     access(|a| a.tick());
     Some((widget, panel))
 }
 unsafe fn finish(widget: H, panel: H) {
+    let widget = access(|a| a.widget).unwrap_or(widget);
     Shell_NotifyIconW(2, &Tray::new(widget));
     APP.with(|a| a.borrow_mut().take());
     DestroyWindow(panel);
@@ -1121,6 +1288,11 @@ mod tests {
         });
         pump(1200);
         access(|a| {
+            a.action(WEEK);
+            assert_eq!(a.view.appearance.retention, Retention::Week);
+            a.action(MONTH);
+            assert_eq!(a.view.appearance.retention, Retention::Month);
+            a.action(KEEP);
             a.action(LANG_EN);
             assert!(crate::i18n::english());
             assert_eq!(a.view.appearance.language, Language::English);
@@ -1202,6 +1374,19 @@ mod tests {
         });
         pump(150);
         check_window(w);
+        // Simulate losing only our own popup. Do not restart Explorer.
+        let slot = rect(w);
+        assert!(taskbar::in_bar(rect(taskbar::handle()), slot));
+        unsafe {
+            assert_eq!(GetWindow(w, 4), taskbar::handle());
+            assert_ne!(DestroyWindow(w), 0);
+        }
+        pump(1400);
+        let replacement = access(|a| a.widget).unwrap();
+        assert_ne!(replacement, 0);
+        assert_eq!(rect(replacement), slot);
+        assert_eq!(unsafe { GetWindow(replacement, 4) }, taskbar::handle());
+        check_window(replacement);
         unsafe {
             finish(w, p);
         }

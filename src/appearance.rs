@@ -1,0 +1,184 @@
+use std::{env, fs, io, path::PathBuf};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    #[default]
+    Dashboard,
+    Large,
+    Trend,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Interval {
+    #[default]
+    Fast,
+    Normal,
+    Slow,
+    Manual,
+}
+impl Interval {
+    pub fn period(self) -> Option<std::time::Duration> {
+        use std::time::Duration;
+        match self {
+            Self::Fast => Some(crate::quality::PERIOD),
+            Self::Normal => Some(Duration::from_secs(60)),
+            Self::Slow => Some(Duration::from_secs(300)),
+            Self::Manual => None,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fast => "每 30 秒",
+            Self::Normal => "每 1 分钟",
+            Self::Slow => "每 5 分钟",
+            Self::Manual => "仅手动检测",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Appearance {
+    pub interval: Interval,
+    pub vpn: bool,
+    pub pause_logs: bool,
+    pub style: Style,
+    pub theme: Theme,
+}
+
+impl Appearance {
+    pub fn dark(self, system_dark: bool) -> bool {
+        match self.theme {
+            Theme::System => system_dark,
+            Theme::Light => false,
+            Theme::Dark => true,
+        }
+    }
+
+    fn path() -> Option<PathBuf> {
+        let base = PathBuf::from(env::var_os("LOCALAPPDATA")?);
+        base.is_absolute()
+            .then(|| base.join("CodexLink").join("appearance.ini"))
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .map(|raw| Self::parse(&raw))
+            .unwrap_or_default()
+    }
+
+    fn parse(raw: &str) -> Self {
+        let mut settings = Self::default();
+        for line in raw.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match (key.trim(), value.trim()) {
+                ("style", "dashboard") => settings.style = Style::Dashboard,
+                ("style", "large") => settings.style = Style::Large,
+                ("style", "trend") => settings.style = Style::Trend,
+                ("theme", "system") => settings.theme = Theme::System,
+                ("theme", "light") => settings.theme = Theme::Light,
+                ("theme", "dark") => settings.theme = Theme::Dark,
+                ("interval", "30") => settings.interval = Interval::Fast,
+                ("interval", "60") => settings.interval = Interval::Normal,
+                ("interval", "300") => settings.interval = Interval::Slow,
+                ("interval", "manual") => settings.interval = Interval::Manual,
+                ("vpn", v) => settings.vpn = v == "true",
+                ("logging", v) => settings.pause_logs = v == "false",
+                _ => {}
+            }
+        }
+        settings
+    }
+
+    fn encode(self) -> String {
+        let style = match self.style {
+            Style::Dashboard => "dashboard",
+            Style::Large => "large",
+            Style::Trend => "trend",
+        };
+        let theme = match self.theme {
+            Theme::System => "system",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        };
+        let interval = self
+            .interval
+            .period()
+            .map_or_else(|| "manual".to_string(), |d| d.as_secs().to_string());
+        format!(
+            "style={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\n",
+            self.vpn, !self.pause_logs
+        )
+    }
+
+    pub fn save(self) -> io::Result<()> {
+        let path = Self::path().ok_or_else(|| io::Error::other("无本地目录"))?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, self.encode())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_and_system_override() {
+        for style in [Style::Dashboard, Style::Large, Style::Trend] {
+            for theme in [Theme::System, Theme::Light, Theme::Dark] {
+                let a = Appearance {
+                    style,
+                    theme,
+                    ..Default::default()
+                };
+                assert_eq!(Appearance::parse(&a.encode()), a);
+                assert_eq!(a.dark(false), theme == Theme::Dark);
+                assert_eq!(a.dark(true), theme != Theme::Light);
+            }
+        }
+    }
+
+    #[test]
+    fn monitoring_settings_migrate_and_round_trip() {
+        let old = Appearance::parse("style=large\ntheme=dark\n");
+        assert!(!old.vpn && !old.pause_logs);
+        assert_eq!(old.interval.period(), Some(crate::quality::PERIOD));
+        assert_eq!(Interval::Manual.period(), None);
+        for interval in [
+            Interval::Fast,
+            Interval::Normal,
+            Interval::Slow,
+            Interval::Manual,
+        ] {
+            let a = Appearance {
+                interval,
+                vpn: true,
+                pause_logs: true,
+                ..old
+            };
+            assert_eq!(Appearance::parse(&a.encode()), a);
+        }
+    }
+
+    #[test]
+    fn invalid_options_do_not_discard_valid_choices() {
+        assert_eq!(Appearance::parse(""), Appearance::default());
+        let a = Appearance::parse("style = trend\nbad\ntheme=unknown");
+        assert_eq!(a.style, Style::Trend);
+        assert_eq!(a.theme, Theme::System);
+        let b = Appearance::parse("style=other\r\ntheme=dark\r\n");
+        assert_eq!(b.style, Style::Dashboard);
+        assert_eq!(b.theme, Theme::Dark);
+    }
+}

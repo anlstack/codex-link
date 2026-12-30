@@ -1,0 +1,47 @@
+name: Build a Windows release draft
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --format-version 1 --no-deps --locked --offline | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read package metadata' }
+          $version = $metadata.packages[0].version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Expected tag v$version" }
+
+      - name: Test and build for Windows x64
+        shell: pwsh
+        run: |
+          cargo test --locked --offline
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+          cargo build --release --locked --offline
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+      - name: Package the binary and create a draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $asset = "CodexLink-$tag-windows-x64.exe"
+          Copy-Item -LiteralPath 'target/release/codex-link.exe' -Destination $asset
+          Copy-Item -LiteralPath 'LICENSE' -Destination 'LICENSE.txt'
+          $digest = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath 'SHA256SUMS.txt' -Value "$digest  $asset" -Encoding ascii
+          gh release create "$tag" "$asset" SHA256SUMS.txt LICENSE.txt --verify-tag --draft --title "Codex Link $tag" --notes-file CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create release draft' }

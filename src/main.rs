@@ -1,0 +1,19 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
+mod appearance;
+mod dialog;
+mod gateway;
+mod journal;
+mod link;
+mod paint;
+mod probe;
+mod quality;
+mod taskbar;
+mod ui;
+mod win;
+
+const VERSION_LABEL: &str = concat!("Codex Link ", env!("CARGO_PKG_VERSION"));
+
+fn main() {
+    ui::run();
+}

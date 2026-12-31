@@ -6,7 +6,7 @@
 
 **[下载 Windows x64 版](https://github.com/anlstack/codex-link/releases/latest)**　·　[更新日志](CHANGELOG.md)　·　[MIT](LICENSE)
 
-> 本页介绍 `main` 分支的 **v0.7.0**。可下载的版本以 Releases 为准。使用 [v0.6.0](https://github.com/anlstack/codex-link/releases/tag/v0.6.0) 时请在 **Assets** 下载 `CodexLink-v0.6.0-windows-x64.exe`。该版尚无新版的布局菜单和任务栏诊断。
+> **v0.7.1 免安装版**　[CodexLink-v0.7.1-Windows-x64.zip](https://github.com/anlstack/codex-link/releases/download/v0.7.1/CodexLink-v0.7.1-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/anlstack/codex-link/releases/download/v0.7.1/SHA256SUMS.txt)
 
 <p align="center">
   <img src="assets/taskbar.png" width="208" alt="Codex Link 任务栏小窗">
@@ -22,7 +22,17 @@
 
 首次运行默认使用简体中文。右键单击任务栏小窗或托盘图标，选择 **语言 / Language → English** 即可切换英文。选择 **简体中文** 可切回。设置立即生效并在下次启动时保留。历史记录和 CSV 列名保持不变。
 
+## 登录 Windows 时启动
+
+将整个文件夹放在固定位置后，右键小窗或托盘图标，勾选 **开机自启动**。默认关闭。勾选后，当前 Windows 用户登录时会启动这个路径下的程序。再次点击即可关闭。若保留默认检测频率，登录后会自动检测 ChatGPT 公网站点。
+
+移动或删除程序前，请在旧版中取消勾选。如果已将文件夹移到别处，运行新位置的程序，选择 **开机自启动（改用当前路径）** 即可更新路径。两款工具分别设置。
+
 ## 调整任务栏位置与尺寸
+
+在 **外观** 中选择深色、浅色或跟随系统，连接详情与任务栏小窗会一起切换。
+
+拖动时看边框颜色即可。空间不足时小窗会撤销本次移动，不弹出通知。
 
 右键小窗或托盘图标，选择 **显示尺寸**（自动适配、完整、紧凑、极简）或 **任务栏位置**。可自由定位、靠左、停在应用图标两侧、停在通知区域左侧，也可自动寻找空位。尺寸独立于外观设置。
 
@@ -31,7 +41,7 @@
 - 在 **任务栏位置 → 布局优先级** 中选择保持当前位置、保持完整外观或节省任务栏空间。固定尺寸放不下时会暂时只显示托盘图标。可从托盘切回自动尺寸。
 - 自动避让会保留你上次确认的位置，空位恢复时会尝试回到原处。关闭自动避让后，如果指定的自由位置被占用，小窗会暂时隐藏。**恢复默认布局** 可重置尺寸、位置、锁定和磁吸等设置。
 
-SystemPulse v0.8.0 与 Codex Link v0.7.0 可以各自运行。两者同时运行并使用默认布局时，优先把 Codex Link 放在左侧、SystemPulse 放在右侧，空位不足时会尝试分开放置或缩小。两个程序分别保存设置。
+SystemPulse v0.8.1 与 Codex Link v0.7.1 可以各自运行。两者同时运行并使用默认布局时，优先把 Codex Link 放在左侧、SystemPulse 放在右侧，空位不足时会尝试分开放置或缩小。两个程序分别保存设置。
 
 ## 开始菜单与搜索
 
@@ -54,7 +64,7 @@ SystemPulse v0.8.0 与 Codex Link v0.7.0 可以各自运行。两者同时运行
 Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '下载的文件名')
 ```
 
-包内的 `README.txt` 提供中英文说明，`LICENSE.txt` 是许可证，包内的 `SHA256SUMS.txt` 用于核对解压后的三个文件。配置和日志单独保存在本机，升级时无需复制。文件名含 `-unsigned-` 的本地测试包没有数字签名，仅供获准的测试环境使用。
+包内的 `README.txt` 提供中英文说明，`LICENSE.txt` 是许可证，包内的 `SHA256SUMS.txt` 用于核对解压后的三个文件。配置和日志单独保存在本机，升级时无需复制。
 
 ## 哪些操作会联网
 

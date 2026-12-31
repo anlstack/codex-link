@@ -12,6 +12,7 @@ mod placement;
 mod probe;
 mod quality;
 mod retention;
+mod startup;
 mod taskbar;
 mod ui;
 mod win;

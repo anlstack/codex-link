@@ -1,3 +1,27 @@
+# Codex Link v0.7.1
+
+Windows x64 · 简体中文 / English · MIT
+
+下载 **`CodexLink-v0.7.1-Windows-x64.zip`** 和同页的 `SHA256SUMS.txt` 核对 ZIP。先从托盘退出旧版，再完整解压，双击 `CodexLink.exe`。中英文说明在 `README.txt` 中。GitHub 的 Source code 压缩包只含源码。
+
+- 在「外观」中切换深色、浅色或跟随系统，连接详情和小窗会一起切换。
+- 右键小窗或托盘图标，勾选「开机自启动」即可在当前用户登录 Windows 时启动。默认关闭，再次点击可关闭。
+- 按住 Ctrl 拖动调整位置，空间不足会自动撤销，不再弹出通知。若仅显示托盘图标，可用「任务栏显示诊断…」或「自动适配任务栏」。
+- 可选自动、完整、紧凑和极简四种尺寸，两款工具同时运行时会尝试避让。
+- 默认自动检测 ChatGPT 公网站点，可改为「仅手动检测」。只有手动「验证对话」可能消耗 Codex 额度。
+
+### English
+
+Download **`CodexLink-v0.7.1-Windows-x64.zip`** and verify the ZIP against `SHA256SUMS.txt`. Exit the old version from the tray, extract the entire ZIP, then run `CodexLink.exe`. See `README.txt` for bilingual instructions. The Source code archives contain source files only.
+
+- **Appearance** now applies the selected light, dark or system theme to both the widget and connection details.
+- Right-click the widget or tray icon to enable **Start at sign-in** for the current user. It is off by default. Select it again to disable it.
+- Ctrl + drag to move. Invalid drops are canceled without a notification. Use **Taskbar diagnostics…** or **Auto-fit to taskbar** if only the tray icon appears.
+- Choose Automatic, Full, Compact or Minimal. Both widgets can share available taskbar space.
+- Public ChatGPT site checks run automatically by default. You can switch to manual checks. Only manual conversation verification may use Codex quota.
+
+---
+
 # Codex Link v0.7.0
 
 Windows x64 · 简体中文 / English · MIT

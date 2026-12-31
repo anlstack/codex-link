@@ -172,11 +172,7 @@ struct Canvas {
 }
 impl Canvas {
     fn new(dc: H, dpi: i32, panel: bool, v: &View) -> Self {
-        let dark = if panel {
-            v.dark
-        } else {
-            v.appearance.dark(v.dark)
-        };
+        let dark = v.appearance.dark(v.dark);
         let [ink, dim, bg, hair, pale] = match (panel, dark) {
             (true, true) => [0xF0F5FB, 0xAFBBCC, 0x20242A, 0x414953, 0x292F38],
             (true, false) => [0x132238, 0x57687D, 0xFFFFFF, 0xD7DFE8, 0xF1F6FA],
@@ -521,9 +517,9 @@ impl Canvas {
     }
     fn panel(&self, v: &View) {
         let q = v.history.summary();
-        let col = accent(q.level, v.dark);
+        let col = accent(q.level, self.dark);
         self.shape((0, 0, WIDTH, HEIGHT), 14, self.bg, self.hair);
-        let blue = rgb(if v.dark { 0x8ABFFF } else { 0x0964C4 });
+        let blue = rgb(if self.dark { 0x8ABFFF } else { 0x0964C4 });
         self.line((20, 27), (25, 27), 2, blue);
         self.line((25, 27), (29, 18), 2, blue);
         self.line((29, 18), (34, 33), 2, blue);
@@ -617,8 +613,8 @@ impl Canvas {
         );
         let hue = match v.dialogue {
             _ if v.verifying => blue,
-            Some((Outcome::Ok, _, _)) => accent(Level::Good, v.dark),
-            Some(_) => accent(Level::Poor, v.dark),
+            Some((Outcome::Ok, _, _)) => accent(Level::Good, self.dark),
+            Some(_) => accent(Level::Poor, self.dark),
             None => self.dim,
         };
         self.text((116, 378, 224, 24), (13, 600, hue, 2), &v.dialogue_text());
@@ -695,12 +691,12 @@ impl Canvas {
         } else if v.report.logging {
             (
                 tr("本地日志记录中", "Local logging on"),
-                accent(Level::Good, v.dark),
+                accent(Level::Good, self.dark),
             )
         } else {
             (
                 tr("日志写入失败，正在重试", "Log write failed · Retrying"),
-                accent(Level::Poor, v.dark),
+                accent(Level::Poor, self.dark),
             )
         };
         self.shape((21, 529, 8, 8), -1, dot, dot);
@@ -837,7 +833,26 @@ mod tests {
     }
 
     #[test]
-    fn widget_text_fits_and_theme_does_not_change_panel() {
+    fn system_and_explicit_themes_match_in_both_windows() {
+        let mut view = View::default();
+        for system_dark in [false, true] {
+            view.dark = system_dark;
+            for (theme, want) in [
+                (Theme::System, system_dark),
+                (Theme::Dark, true),
+                (Theme::Light, false),
+            ] {
+                view.appearance.theme = theme;
+                let panel = Canvas::new(0, 96, true, &view);
+                assert_eq!(panel.dark, want);
+                assert_eq!(panel.dark, Canvas::new(0, 96, false, &view).dark);
+                assert_eq!(panel.bg, rgb(if want { 0x20242A } else { 0xFFFFFF }));
+            }
+        }
+    }
+
+    #[test]
+    fn widget_text_fits_and_panel_follows_widget_theme() {
         let dc = unsafe { CreateCompatibleDC(0) };
         assert_ne!(dc, 0);
         unsafe { SetBkMode(dc, 1) };
@@ -860,9 +875,10 @@ mod tests {
                             },
                             ..View::default()
                         };
-                        assert_eq!(Canvas::new(dc, dpi, true, &v).dark, v.dark);
+                        let panel = Canvas::new(dc, dpi, true, &v);
                         let c = Canvas::new(dc, dpi, false, &v);
                         assert_ne!(c.dark, v.dark);
+                        assert_eq!(panel.dark, c.dark);
                         for width in [taskbar::FULL, taskbar::SLIM] {
                             v.history.0.clear();
                             c.widget(width, &v);

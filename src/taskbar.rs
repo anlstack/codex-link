@@ -259,21 +259,13 @@ impl Display {
         self.state = state;
         self.gap = gap;
         self.native = native;
-        if !matches!(
-            state,
-            State::Unknown | State::Unsupported | State::Crowded | State::Failed
-        ) {
+        if state != State::Failed {
             self.unavailable_since = None;
         }
     }
 
     pub fn should_notify(&mut self, now: std::time::Instant) -> bool {
-        if self.notified
-            || !matches!(
-                self.state,
-                State::Unknown | State::Unsupported | State::Crowded | State::Failed
-            )
-        {
+        if self.notified || self.state != State::Failed {
             return false;
         }
         let since = *self.unavailable_since.get_or_insert(now);
@@ -850,7 +842,7 @@ mod tests {
     }
 
     #[test]
-    fn bilingual_diagnosis_and_one_notification_per_session() {
+    fn layout_problems_stay_quiet_and_diagnostics_remain_available() {
         use crate::i18n::Language;
         use std::time::{Duration, Instant};
         let now = Instant::now();
@@ -861,6 +853,9 @@ mod tests {
             State::Disabled,
             State::Fullscreen,
             State::Collapsed,
+            State::Crowded,
+            State::Unknown,
+            State::Unsupported,
         ] {
             d.set(state, None, false);
             assert!(!d.should_notify(now));
@@ -872,6 +867,9 @@ mod tests {
         assert!(summary.contains("连续空位不足") && summary.contains("12 px"));
         Language::English.apply();
         assert!(d.message(bar, 96, None, false).contains("Not enough space"));
+        assert!(!d.should_notify(now));
+        assert!(!d.should_notify(now + Duration::from_secs(30)));
+        d.set(State::Failed, None, false);
         assert!(!d.should_notify(now));
         assert!(!d.should_notify(now + Duration::from_secs(3)));
         assert!(d.should_notify(now + Duration::from_secs(4)));

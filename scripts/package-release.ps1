@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Binary,
     [Parameter(Mandatory, ParameterSetName='Signed')][string]$Publisher,
     [Parameter(Mandatory, ParameterSetName='TestPackage')][switch]$TestPackage,
+    [Parameter(Mandatory, ParameterSetName='Portable')][switch]$PortableRelease,
     [Parameter(ParameterSetName='Signed')][string]$CertificateThumbprint,
     [string]$OutputDirectory,
     [Parameter(ParameterSetName='Signed')][switch]$VerifyOnly
@@ -29,7 +30,7 @@ function Assert-ReleaseSignature([string]$Path) {
     }
 }
 
-if (-not $TestPackage -and [string]::IsNullOrWhiteSpace($Publisher)) { throw 'A publisher name is required.' }
+if (-not $TestPackage -and -not $PortableRelease -and [string]::IsNullOrWhiteSpace($Publisher)) { throw 'A publisher name is required.' }
 $source = Get-Item -LiteralPath $Binary
 if ($source.PSIsContainer -or $source.Extension -ne '.exe') { throw 'Expected an EXE file.' }
 if ($VerifyOnly) {
@@ -48,6 +49,10 @@ if ($manifest -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+(?:-test\.\d+)?)"\s*$
 $tag = "v$($Matches[1])"
 $app = 'CodexLink'
 $preview = $PSCmdlet.ParameterSetName -eq 'TestPackage'
+$portable = $PSCmdlet.ParameterSetName -eq 'Portable'
+if ($portable -and (-not $PortableRelease -or $tag -cne 'v0.7.1' -or $source.Name -ine 'codex-link.exe')) {
+    throw 'The portable exception is limited to the v0.7.1 Cargo build.'
+}
 if ($preview) {
     if (-not $TestPackage -or $env:GITHUB_ACTIONS -eq 'true' -or $tag -notmatch '-test\.\d+$') {
         throw 'TestPackage is only available for local -test.N builds.'
@@ -85,11 +90,15 @@ if ($PSBoundParameters.ContainsKey('CertificateThumbprint')) {
 # Keep the verified image open for reading until its bytes have been captured.
 $reader = [IO.File]::OpenRead($path)
 try {
-    if (-not $preview) { Assert-ReleaseSignature $path }
+    if ($portable) {
+        if ((Get-AuthenticodeSignature -LiteralPath $path).Status -ne 'NotSigned') {
+            throw 'Use the unmodified Cargo build for this version.'
+        }
+    } elseif (-not $preview) { Assert-ReleaseSignature $path }
     $image = [IO.File]::ReadAllBytes($path)
 } finally { $reader.Dispose() }
-if ($preview -and -not [Text.Encoding]::ASCII.GetString($image).Contains($tag.Substring(1))) {
-    throw 'The test executable does not contain the Cargo version. Rebuild before packaging.'
+if (($preview -or $portable) -and -not [Text.Encoding]::ASCII.GetString($image).Contains($tag.Substring(1))) {
+    throw 'The executable does not contain the Cargo version. Rebuild before packaging.'
 }
 
 function Get-ContentDigest([byte[]]$Bytes) {
@@ -101,7 +110,7 @@ function Get-ContentDigest([byte[]]$Bytes) {
 # Package exactly these four files. Never enumerate the build folder or user profile.
 Add-Type -AssemblyName System.IO.Compression
 $notes = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'portable-readme.txt'))
-$label = if ($preview) { 'UNSIGNED TEST BUILD' } else { 'Signed Windows build' }
+$label = if ($preview) { 'UNSIGNED TEST BUILD' } elseif ($portable) { 'Portable' } else { 'Signed Windows build' }
 $notes = $notes.Replace('{{version}}', $tag).Replace('{{status}}', $label)
 $files = [ordered]@{}
 $files["$app.exe"] = $image

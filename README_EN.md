@@ -6,7 +6,7 @@ Check ChatGPT site connectivity from the Windows taskbar and optionally run a si
 
 **[Download for Windows x64](https://github.com/anlstack/codex-link/releases/latest)**　·　[Changelog](CHANGELOG.md)　·　[MIT](LICENSE)
 
-> This page describes **v0.7.0** on `main`. Check Releases for available builds. For [v0.6.0](https://github.com/anlstack/codex-link/releases/tag/v0.6.0), download `CodexLink-v0.6.0-windows-x64.exe` under **Assets**. That version predates the new layout menu and taskbar diagnostics.
+> **Portable v0.7.1**　[CodexLink-v0.7.1-Windows-x64.zip](https://github.com/anlstack/codex-link/releases/download/v0.7.1/CodexLink-v0.7.1-Windows-x64.zip) · [SHA-256 checksums](https://github.com/anlstack/codex-link/releases/download/v0.7.1/SHA256SUMS.txt)
 
 <p align="center">
   <img src="assets/taskbar-en.png" width="208" alt="Codex Link taskbar widget">
@@ -22,7 +22,17 @@ Screenshots use simulated data rendered by the app.
 
 The app starts in Simplified Chinese. Right-click the widget or its notification area icon and select **语言 / Language → English**. The change takes effect immediately and is remembered on this PC. Select **简体中文** to switch back. Existing CSV files and their column names stay unchanged.
 
+## Start at sign-in
+
+Extract the folder to a permanent location. Right-click the widget or tray icon and select **Start at sign-in**. This option is off by default and applies only to the current Windows account. Select it again to turn it off. With the default check interval, public ChatGPT site checks will start at sign-in.
+
+Turn it off before moving or deleting the app. If you already moved the folder, open the copy you want to keep and choose **Start at sign-in (use this copy)**. Each app has its own setting.
+
 ## Position and size
+
+Choose a light, dark or system theme under **Appearance**. The widget and connection details panel use the same theme.
+
+Watch the outline while dragging. If the widget cannot fit, it returns to its previous position without a notification.
 
 Right-click the widget or tray icon. **Widget size** offers Automatic, Full, Compact and Minimal independently of the appearance settings. **Taskbar position** offers free placement, the left edge, either side of the app buttons, before the notification area or the largest free space.
 
@@ -31,7 +41,7 @@ Right-click the widget or tray icon. **Widget size** offers Automatic, Full, Com
 - Under **Taskbar position → Layout priority**, choose Keep position, Keep full size or Save space. If a fixed size cannot fit, use the tray icon to switch back to Automatic.
 - Temporary moves around obstacles preserve the saved position. If you disable this option and your chosen free position is blocked, the widget hides until space returns. **Reset layout** restores the default size, position, lock and snapping settings.
 
-SystemPulse v0.8.0 and Codex Link v0.7.0 run independently. With default settings they try to place Codex Link on the left and SystemPulse on the right, using separate gaps or smaller layouts when needed. Each app keeps its own preferences.
+SystemPulse v0.8.1 and Codex Link v0.7.1 run independently. With default settings they try to place Codex Link on the left and SystemPulse on the right, using separate gaps or smaller layouts when needed. Each app keeps its own preferences.
 
 ## Start and Search
 
@@ -54,7 +64,7 @@ Right-click the tray icon and choose **Taskbar diagnostics…** to see the statu
 Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Downloaded filename')
 ```
 
-The ZIP includes bilingual instructions in `README.txt`, the license in `LICENSE.txt`, and an internal `SHA256SUMS.txt` for checking the three extracted files. Settings and logs stay on this PC across upgrades. Local builds marked `-unsigned-` have no digital signature. Use them only in approved test environments.
+The ZIP includes bilingual instructions in `README.txt`, the license in `LICENSE.txt`, and an internal `SHA256SUMS.txt` for checking the three extracted files. Settings and logs stay on this PC across upgrades.
 
 ## When the app goes online
 

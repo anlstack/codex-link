@@ -89,6 +89,7 @@ fn cleanup_notice(result: Outcome) -> String {
 
 const DIAGNOSTICS: i32 = 87;
 const AUTO_FIT: i32 = 88;
+const STARTUP: i32 = 89;
 const LANGUAGE: i32 = 84;
 const LANG_ZH: i32 = 85;
 const LANG_EN: i32 = 86;
@@ -823,11 +824,6 @@ impl App {
             if let Some(slot) = drag.and_then(|d| d.valid) {
                 self.view.appearance.placement.remember(self.last_bar, slot);
                 self.save();
-            } else if drag.is_some() && !cfg!(test) {
-                self.tray(Some(tr(
-                    "此处空间不足，已取消调整。",
-                    "No room here. Move cancelled.",
-                )));
             }
         }
         self.position(Instant::now());
@@ -897,21 +893,6 @@ impl App {
         self.position(Instant::now());
         if id == docking::ADJUST && self.last_position.is_some() {
             self.begin_adjust(None);
-            if !cfg!(test) {
-                self.tray(Some(tr(
-                    "拖动或按 ← → 微调，Enter 确认，Esc 取消。",
-                    "Drag or use arrows. Enter saves, Esc cancels.",
-                )));
-            }
-        } else if !self.view.appearance.hidden
-            && self.last_position.is_none()
-            && !cfg!(test)
-            && id != AUTO_FIT
-        {
-            self.tray(Some(tr(
-                "暂无可用位置，可在托盘菜单选择「自动适配任务栏」。",
-                "No suitable slot. Try Auto-fit to taskbar from the tray.",
-            )));
         }
     }
 
@@ -1247,6 +1228,7 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
         }) else {
             return 0;
         };
+        let (startup_status, startup_label) = crate::startup::menu();
         let m = CreatePopupMenu();
         for (id, label) in [
             (4, tr("连接详情", "Connection details")),
@@ -1266,6 +1248,7 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
             (0, ""),
             (10, tr("外观", "Appearance")),
             (LANGUAGE, "语言 / Language"),
+            (STARTUP, startup_label),
             (5, tr("任务栏显示", "Show on taskbar")),
             (DIAGNOSTICS, tr("任务栏显示诊断…", "Taskbar diagnostics…")),
             (AUTO_FIT, tr("自动适配任务栏", "Auto-fit to taskbar")),
@@ -1285,6 +1268,10 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
                 VPN if appearance.vpn => (8, id as usize),
                 LOGGING if !appearance.pause_logs => (8, id as usize),
                 5 if enabled => (8, id as usize),
+                STARTUP if startup_status == crate::startup::Status::Current => (8, id as usize),
+                STARTUP if startup_status == crate::startup::Status::Unavailable => {
+                    (1, id as usize)
+                }
                 _ => (0, id as usize),
             };
             AppendMenuW(m, flags, item, wide(label).as_ptr());
@@ -1293,7 +1280,19 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
         SetForegroundWindow(h);
         let id = TrackPopupMenu(m, 0x100 | 2 | 0x20, p.x, p.y, 0, h, null());
         DestroyMenu(m);
-        let id = if id == DIAGNOSTICS {
+        let id = if id == STARTUP {
+            if !cfg!(test) {
+                if let Err(message) = crate::startup::toggle(startup_status) {
+                    MessageBoxW(
+                        h,
+                        wide(message).as_ptr(),
+                        wide(startup_label).as_ptr(),
+                        0x30,
+                    );
+                }
+            }
+            0
+        } else if id == DIAGNOSTICS {
             // Release the App borrow before entering the modal message loop.
             let summary = access(|a| a.diagnostics()).unwrap_or_default();
             let title = format!(
@@ -1701,7 +1700,7 @@ mod tests {
         for (style_id, _, style) in STYLES {
             for (theme_id, _, theme) in THEMES {
                 access(|a| {
-                    let panel_dark = a.view.dark;
+                    let system_dark = a.view.dark;
                     a.action(style_id);
                     a.action(theme_id);
                     assert_eq!(
@@ -1716,7 +1715,7 @@ mod tests {
                             ..Default::default()
                         }
                     );
-                    assert_eq!(a.view.dark, panel_dark);
+                    assert_eq!(a.view.dark, system_dark);
                     assert_eq!(a.view.history.0.len(), 20);
                 })
                 .unwrap();

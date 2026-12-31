@@ -245,7 +245,7 @@ extern "system" {
 }
 #[link(name = "advapi32")]
 extern "system" {
-    fn RegGetValueW(
+    pub(crate) fn RegGetValueW(
         key: H,
         path: *const u16,
         val: *const u16,

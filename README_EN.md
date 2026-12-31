@@ -6,6 +6,8 @@ Check ChatGPT site connectivity from the Windows taskbar and optionally run a si
 
 **[Download for Windows x64](https://github.com/anlstack/codex-link/releases/latest)**　·　[Changelog](CHANGELOG.md)　·　[MIT](LICENSE)
 
+> This page describes **v0.7.0** on `main`. Check Releases for available builds. For [v0.6.0](https://github.com/anlstack/codex-link/releases/tag/v0.6.0), download `CodexLink-v0.6.0-windows-x64.exe` under **Assets**. That version predates the new layout menu and taskbar diagnostics.
+
 <p align="center">
   <img src="assets/taskbar-en.png" width="208" alt="Codex Link taskbar widget">
 </p>
@@ -20,21 +22,39 @@ Screenshots use simulated data rendered by the app.
 
 The app starts in Simplified Chinese. Right-click the widget or its notification area icon and select **语言 / Language → English**. The change takes effect immediately and is remembered on this PC. Select **简体中文** to switch back. Existing CSV files and their column names stay unchanged.
 
+## Position and size
+
+Right-click the widget or tray icon. **Widget size** offers Automatic, Full, Compact and Minimal independently of the appearance settings. **Taskbar position** offers free placement, the left edge, either side of the app buttons, before the notification area or the largest free space.
+
+- **Ctrl + drag** moves a locked widget. Release to save. Unlock to drag directly, or hold **Shift** while dragging to suspend snapping.
+- Choose **Adjust position…** and use **← / →** to move one screen pixel at a time. **Enter** saves and **Esc** cancels. A blue outline starts the edit. Green means the widget fits, amber means it will shrink, and red cancels the drop.
+- Under **Taskbar position → Layout priority**, choose Keep position, Keep full size or Save space. If a fixed size cannot fit, use the tray icon to switch back to Automatic.
+- Temporary moves around obstacles preserve the saved position. If you disable this option and your chosen free position is blocked, the widget hides until space returns. **Reset layout** restores the default size, position, lock and snapping settings.
+
+SystemPulse v0.8.0 and Codex Link v0.7.0 run independently. With default settings they try to place Codex Link on the left and SystemPulse on the right, using separate gaps or smaller layouts when needed. Each app keeps its own preferences.
+
 ## Start and Search
 
 The widget stays in its taskbar slot when you open or close Start or Search. Fullscreen apps on the primary display and a hidden taskbar still hide the widget.
 
+## If only the tray icon appears
+
+Right-click the tray icon and choose **Taskbar diagnostics…** to see the status, primary taskbar size, scaling and available space. Choose **Yes** or select **Auto-fit to taskbar** to enable the widget, reset its position and scan again. The diagnostic summary stays on this PC.
+
+- On a horizontal primary taskbar at 100% scale, the two-row widget scales down at heights of 36–41 px. At 24–35 px it uses one row. Narrow gaps can also trigger a smaller layout, down to 76 × 24 px. The smallest layout shows a status dot and latency.
+- If the button layout is unavailable, the app checks native windows and exposed taskbar space. It stays in the tray if it cannot verify a safe slot. Try collapsing the search box, unpinning some apps or temporarily disabling taskbar customizations before fitting again.
+
 ## Quick start
 
-1. Download the Windows x64 .exe and SHA256SUMS.txt from the same release. The source archives are for developers.
-2. In the download folder, run the command below and compare the hash with the line for this file. The build is unsigned.
-3. Exit any older instance using the tray menu, then double-click the executable. If the taskbar is full, use the notification area icon.
+1. From **Assets**, download `CodexLink-v<version>-Windows-x64.zip` and `SHA256SUMS.txt` from the same release. The **Source code** archives contain source files. Older releases may offer a standalone EXE.
+2. Open PowerShell in your download folder. Run the command below and enter the ZIP or legacy EXE filename. Compare the SHA-256 value with the matching line in the release checksum file. Stop if the values differ.
+3. Choose **Extract All** for a ZIP. Exit any older instance from the tray, open the extracted `CodexLink` folder, and double-click `CodexLink.exe`. No installation is required. If the widget is hidden, use the notification area icon.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\CodexLink-v0.6.0-windows-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Downloaded filename')
 ```
 
-Example for v0.6.0. Adjust the file name for other releases.
+The ZIP includes bilingual instructions in `README.txt`, the license in `LICENSE.txt`, and an internal `SHA256SUMS.txt` for checking the three extracted files. Settings and logs stay on this PC across upgrades. Local builds marked `-unsigned-` have no digital signature. Use them only in approved test environments.
 
 ## When the app goes online
 

@@ -2,11 +2,13 @@
 
 mod appearance;
 mod dialog;
+mod docking;
 mod gateway;
 mod i18n;
 mod journal;
 mod link;
 mod paint;
+mod placement;
 mod probe;
 mod quality;
 mod retention;

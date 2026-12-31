@@ -130,6 +130,11 @@ extern "system" {
     pub fn FindWindowW(class: *const u16, title: *const u16) -> H;
     pub fn SetWindowTextW(hwnd: H, title: *const u16) -> i32;
     pub fn GetWindowThreadProcessId(window: H, pid: *mut u32) -> u32;
+    pub fn EnumChildWindows(
+        parent: H,
+        callback: unsafe extern "system" fn(H, isize) -> i32,
+        data: isize,
+    ) -> i32;
     pub fn WindowFromPoint(pt: Point) -> H;
     pub fn SetWindowLongPtrW(h: H, index: i32, value: H) -> H;
     pub fn IsChild(parent: H, child: H) -> i32;

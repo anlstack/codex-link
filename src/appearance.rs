@@ -46,6 +46,8 @@ impl Interval {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Appearance {
+    pub placement: crate::placement::Prefs,
+    pub hidden: bool,
     pub language: Language,
     pub interval: Interval,
     pub vpn: bool,
@@ -78,12 +80,16 @@ impl Appearance {
     }
 
     fn parse(raw: &str) -> Self {
-        let mut settings = Self::default();
+        let mut settings = Self {
+            placement: crate::placement::Prefs::parse(raw),
+            ..Default::default()
+        };
         for line in raw.lines() {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
             match (key.trim(), value.trim()) {
+                ("overlay", v) => settings.hidden = v == "false",
                 ("language", v) => settings.language = Language::parse(v),
                 ("style", "dashboard") => settings.style = Style::Dashboard,
                 ("style", "large") => settings.style = Style::Large,
@@ -120,8 +126,8 @@ impl Appearance {
             .period()
             .map_or_else(|| "manual".to_string(), |d| d.as_secs().to_string());
         format!(
-            "language={}\r\nstyle={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\nretention_days={}\r\n",
-            self.language.code(), self.vpn, !self.pause_logs,self.retention.days()
+            "language={}\r\nstyle={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\nretention_days={}\r\noverlay={}\r\n{}",
+            self.language.code(), self.vpn, !self.pause_logs,self.retention.days(),!self.hidden,self.placement.encode()
         )
     }
 
@@ -170,6 +176,14 @@ mod tests {
         ] {
             let a = Appearance {
                 interval,
+                hidden: true,
+                placement: crate::placement::Prefs {
+                    anchor: 412,
+                    span: 900,
+                    size: 1,
+                    snap: false,
+                    ..Default::default()
+                },
                 vpn: true,
                 pause_logs: true,
                 retention: crate::retention::Retention::Month,

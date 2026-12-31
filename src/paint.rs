@@ -59,6 +59,7 @@ pub const BUTTONS: [(i32, Rect); 4] = [
 
 #[derive(Default)]
 pub struct View {
+    pub edit: u8,
     pub report: Report,
     pub history: History,
     pub ws: Option<Sample>,
@@ -336,6 +337,42 @@ impl Canvas {
             prev = Some((xx, yy));
         }
     }
+    fn row(&self, w: i32, v: &View) {
+        let h = taskbar::ROW;
+        self.shape((0, 0, w, h), 6, self.bg, self.hair);
+        let q = v.history.summary();
+        let col = accent(q.level, self.dark);
+        let (digits, unit) = v.widget_latency();
+        let latency = format!("{digits}{unit}");
+        self.shape((6, 8, 8, 8), -1, col, col);
+        let start = if w == taskbar::FULL {
+            self.text((19, 0, 45, h), (13, 600, self.ink, 1), "Codex");
+            67
+        } else {
+            16
+        };
+        if w == taskbar::MINI {
+            self.text(
+                (start, 0, w - start - 3, h),
+                (14, 700, self.ink, 1),
+                &latency,
+            );
+        } else {
+            let split = w - if w == taskbar::FULL { 63 } else { 49 };
+            self.text(
+                (start, 0, split - start - 2, h),
+                (14, 700, self.ink, 1),
+                &latency,
+            );
+            self.line((split, 4), (split, h - 4), 1, self.hair);
+            self.text(
+                (split + 1, 0, w - split - 3, h),
+                (13, 600, self.ink, 1),
+                &v.rate(),
+            );
+        }
+    }
+
     fn widget(&self, w: i32, v: &View) {
         let q = v.history.summary();
         let slim = w == taskbar::SLIM;
@@ -375,11 +412,17 @@ impl Canvas {
                     (21, tr("成功率", "Success"), rate),
                 ] {
                     if !slim {
-                        self.text((27, y, 39, 21), (12, 600, self.dim, 0), label);
+                        self.text(
+                            (27, y, if crate::i18n::english() { 43 } else { 39 }, 21),
+                            (12, 600, self.dim, 0),
+                            label,
+                        );
                     }
                     let start = if slim {
                         20
-                    } else if y == 0 && !crate::i18n::english() {
+                    } else if crate::i18n::english() {
+                        70
+                    } else if y == 0 {
                         55
                     } else {
                         66
@@ -690,18 +733,41 @@ pub fn draw(hwnd: H, dpi: i32, panel: bool, v: &View) {
         let brush = CreateSolidBrush(KEY);
         FillRect(dc, &r, brush);
         DeleteObject(brush);
-        let c = Canvas::new(dc, dpi, panel, v);
+        let scale = if panel {
+            dpi
+        } else {
+            taskbar::widget_dpi(r.h(), dpi)
+        };
+        let c = Canvas::new(dc, scale, panel, v);
         if panel {
             c.panel(v)
         } else {
-            c.widget(
-                if r.w() >= px(taskbar::FULL, dpi) {
-                    taskbar::FULL
-                } else {
-                    taskbar::SLIM
-                },
-                v,
-            )
+            let width = taskbar::widget_width(r, dpi);
+            if r.h() == px(taskbar::ROW, dpi) || width == taskbar::MINI {
+                c.row(width, v)
+            } else {
+                c.widget(width, v)
+            }
+        }
+        if !panel && v.edit != 0 {
+            let col = rgb(match v.edit {
+                2 => 0x13b779,
+                3 => 0xf2a212,
+                4 => 0xf04452,
+                _ => 0x318cff,
+            });
+            let w = r.w() * 96 / scale;
+            let h = r.h() * 96 / scale;
+            for x in (4..w - 3).step_by(7) {
+                for y in [1, h - 2] {
+                    c.line((x, y), ((x + 4).min(w - 3), y), 2, col);
+                }
+            }
+            for y in (4..h - 3).step_by(7) {
+                for x in [1, w - 2] {
+                    c.line((x, y), (x, (y + 4).min(h - 3)), 2, col);
+                }
+            }
         }
         BitBlt(dst, 0, 0, r.w(), r.h(), dc, 0, 0, 0x00CC0020);
         SelectObject(dc, old);
@@ -780,7 +846,9 @@ mod tests {
             crate::i18n::Language::English,
         ] {
             language.apply();
-            for dpi in [96, 120, 144, 168, 192, 216, 240, 288] {
+            for dpi in [
+                82, 87, 91, 94, 96, 103, 114, 120, 144, 168, 192, 216, 240, 288,
+            ] {
                 for style in [Style::Dashboard, Style::Large, Style::Trend] {
                     for theme in [Theme::Light, Theme::Dark] {
                         let mut v = View {
@@ -798,13 +866,19 @@ mod tests {
                         for width in [taskbar::FULL, taskbar::SLIM] {
                             v.history.0.clear();
                             c.widget(width, &v);
+                            c.row(width, &v);
+                            c.row(taskbar::MINI, &v);
                             for ms in [1, 25, 326, 9999, 12345, 99999] {
                                 v.history.push(sample(ms, Ok(200)));
                                 c.widget(width, &v);
+                                c.row(width, &v);
+                                c.row(taskbar::MINI, &v);
                             }
                             for result in [Ok(403), Err(12002), Err(12002), Err(12002)] {
                                 v.history.push(sample(6500, result));
                                 c.widget(width, &v);
+                                c.row(width, &v);
+                                c.row(taskbar::MINI, &v);
                             }
                         }
                     }

@@ -9,6 +9,7 @@ use crate::{
     taskbar,
     win::*,
 };
+use crate::{docking, placement::Prefs};
 use std::{
     cell::RefCell,
     ptr::null,
@@ -86,6 +87,8 @@ fn cleanup_notice(result: Outcome) -> String {
     }
 }
 
+const DIAGNOSTICS: i32 = 87;
+const AUTO_FIT: i32 = 88;
 const LANGUAGE: i32 = 84;
 const LANG_ZH: i32 = 85;
 const LANG_EN: i32 = 86;
@@ -112,10 +115,9 @@ unsafe fn language_menu(current: Language) -> H {
 const TRAY: u32 = 0x8001;
 const MENU: u32 = 0x8002;
 const OPEN: u32 = 0x8003;
-const WIDGET: &str = "CodexLink.Network.Monitor.v2";
+const WIDGET: &str = docking::CODEX;
 const PANEL: &str = "CodexLink.Network.Details.v1";
-const INTERVAL: Duration = Duration::from_secs(8);
-const DEFAULT_ANCHOR: i32 = 148;
+const INTERVAL: Duration = Duration::from_secs(3);
 const SHOW_NOACTIVATE: u32 = 0x50;
 const HWND_TOPMOST: H = -1;
 const STYLES: [(i32, &str, Style); 3] = [
@@ -142,7 +144,7 @@ enum Event {
     Cleaned(Outcome),
     Http(probe::Measurement),
     Ws(probe::Measurement),
-    Layout(H, Vec<Rect>),
+    Layout(u32, Vec<Rect>),
     Dialogue(dialog::Outcome, Duration, SystemTime),
 }
 
@@ -162,12 +164,14 @@ struct App {
     next_net: Instant,
     next_scan: Instant,
     next_ws: Instant,
-    scan_busy: bool,
+    scan_started: Option<Instant>,
+    generation: u32,
+    fallback: taskbar::Fallback,
+    display: taskbar::Display,
     net_started: Option<Instant>,
     tray_installed: bool,
-    overlay: bool,
-    anchor: i32,
-    drag: Option<i32>,
+    drag: Option<docking::Drag>,
+    pending: Option<Point>,
     pressed: i32,
     in_menu: bool,
     double_click: bool,
@@ -267,12 +271,14 @@ impl App {
             next_net: now,
             next_scan: now,
             next_ws: now,
-            scan_busy: false,
+            scan_started: None,
+            generation: 0,
+            fallback: Default::default(),
+            display: Default::default(),
             net_started: None,
             tray_installed: false,
-            overlay: true,
-            anchor: DEFAULT_ANCHOR,
             drag: None,
+            pending: None,
             pressed: 0,
             in_menu: false,
             double_click: false,
@@ -396,9 +402,12 @@ impl App {
                     self.tray(Some(&cleanup_notice(result)));
                     continue;
                 }
-                Event::Layout(shell, buttons) => {
-                    self.scan_busy = false;
-                    if shell == self.shell {
+                Event::Layout(generation, buttons) => {
+                    self.scan_started = None;
+                    if generation == self.generation {
+                        if !buttons.is_empty() {
+                            self.fallback = Default::default();
+                        }
                         if buttons.is_empty() {
                             // A transient UIA failure should not cost an entire scan interval.
                             self.next_scan = Instant::now()
@@ -455,14 +464,34 @@ impl App {
         }
     }
 
+    fn rescan(&mut self, now: Instant) {
+        self.generation = self.generation.wrapping_add(1);
+        self.buttons.clear();
+        self.fallback = Default::default();
+        self.layout_grace = Default::default();
+        self.next_scan = now;
+    }
+
     fn position(&mut self, now: Instant) {
+        use taskbar::State;
         let (shell, bar, dpi) = match taskbar::geometry(&mut self.foreground) {
             Ok(layout) => layout,
             Err(reason) => {
+                self.clear_edit();
+                docking::forget(self.widget);
+                self.display.set(
+                    if !self.view.appearance.hidden {
+                        reason
+                    } else {
+                        State::Disabled
+                    },
+                    None,
+                    false,
+                );
                 if visible(self.widget) {
                     hide(self.widget);
                 }
-                self.visibility(reason);
+                self.visibility(self.display.state.label().0);
                 self.foreground.suspend(self.last_position.take());
                 if !self.pinned {
                     self.close();
@@ -479,8 +508,8 @@ impl App {
             }
         }
         if layout_changed {
-            self.next_scan = now;
-            self.buttons.clear();
+            self.clear_edit();
+            self.rescan(now);
             self.shell = shell;
             self.last_bar = bar;
             self.last_position = None;
@@ -496,43 +525,102 @@ impl App {
         {
             self.next_scan = now + Duration::from_millis(500);
         }
-        let enabled = self.overlay;
+        let enabled = !self.view.appearance.hidden;
         let locked = if enabled && self.drag.is_none() {
             self.foreground.locked_slot(now, bar, self.last_position)
         } else {
             None
         };
-        let scan = locked.is_none() && now >= self.next_scan && !self.scan_busy;
+        // A stuck accessibility provider must not block native fallback
+        // or spawn a new worker on every timer tick.
+        if self
+            .scan_started
+            .is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(2))
+        {
+            self.buttons.clear();
+        }
+        let scan = locked.is_none() && now >= self.next_scan && self.scan_started.is_none();
         if scan {
-            self.scan_busy = true;
+            self.scan_started = Some(now);
+            let generation = self.generation;
             self.next_scan = now + INTERVAL;
             let tx = self.tx.clone();
             thread::spawn(move || {
-                let _ = tx.send(Event::Layout(shell, taskbar::buttons(shell)));
+                let _ = tx.send(Event::Layout(generation, taskbar::controls(shell, bar)));
             });
             if !self.tray_installed {
                 self.tray(None);
             }
         }
-        if let Some(off) = self.drag {
-            self.anchor = ((cursor().x - bar.l - off) * 96 / dpi).clamp(0, bar.w());
-            if unsafe { GetAsyncKeyState(1) } >= 0 {
-                self.drag = None;
-                unsafe {
-                    ReleaseCapture();
-                }
-            }
-        }
+        let prefs = self.view.appearance.placement;
+        let edit = self.drag.as_mut().map(|d| d.update(bar, dpi, prefs.snap));
+        let neighbors = docking::neighbors(self.widget, enabled, bar, prefs, edit);
         let missing = enabled && self.buttons.is_empty() && locked.is_none();
+        let grace = self.layout_grace.retain(now, missing);
         let target = if !enabled {
+            self.display.set(State::Disabled, None, false);
             None
         } else if locked.is_some() {
             locked
-        } else if self.layout_grace.retain(now, missing) {
+        } else if grace {
+            if self.last_position.is_none() {
+                self.display.set(State::Waiting, None, false);
+            }
             self.last_position.filter(|&r| taskbar::in_bar(bar, r))
         } else {
-            taskbar::fit(bar, dpi, &self.buttons, self.anchor)
+            let plan = if missing {
+                self.fallback
+                    .locate(now, shell, self.widget, bar, dpi, neighbors.request)
+            } else {
+                taskbar::plan(bar, dpi, &self.buttons, neighbors.request)
+            };
+            let state = match (plan.slot, missing) {
+                (Some(_), _) => State::Visible,
+                (None, true) => State::Unknown,
+                (None, false) => State::Crowded,
+            };
+            self.display.set(state, plan.gap, missing);
+            plan.slot
         };
+        let target = if let Some(drag) = &mut self.drag {
+            let candidate = if grace { None } else { target };
+            let state = drag.preview(candidate, dpi, prefs);
+            if self.view.edit != state {
+                self.view.edit = state;
+                repaint(self.widget);
+            }
+            // Keep the outline on the last safe slot if the pointer is over a button.
+            candidate.or_else(|| {
+                self.last_position.filter(|r| {
+                    self.buttons.iter().all(|b| docking::separate(*r, *b))
+                        && neighbors
+                            .actual
+                            .is_none_or(|peer| docking::separate(*r, peer))
+                })
+            })
+        } else {
+            // The peer is being edited or has not yet reached its computed slot.
+            // Avoid drawing on top of it while its own timer catches up.
+            let safe = |r: &Rect| {
+                neighbors
+                    .actual
+                    .is_none_or(|other| docking::separate(*r, other))
+            };
+            if enabled
+                && neighbors.frozen
+                && self.last_position.is_some_and(|r| {
+                    taskbar::in_bar(bar, r) && self.buttons.iter().all(|b| docking::separate(r, *b))
+                })
+            {
+                self.last_position.filter(safe)
+            } else {
+                target.filter(safe)
+            }
+        };
+        if target.is_none() && self.drag.is_some() {
+            self.clear_edit();
+            docking::forget(self.widget);
+        }
         if let Some(r) = target {
             if self.last_position != Some(r) || !visible(self.widget) {
                 place(self.widget, r);
@@ -567,19 +655,20 @@ impl App {
         } else if visible(self.widget) {
             hide(self.widget);
         }
-        self.visibility(if !self.overlay {
-            "用户关闭任务栏显示"
-        } else if target.is_some() && visible(self.widget) {
-            "任务栏空间可用"
-        } else if target.is_some() {
-            "窗口未能显示"
-        } else if self.buttons.is_empty() && self.scan_busy {
-            "等待任务栏布局"
-        } else if self.buttons.is_empty() {
-            "未获取到任务栏按钮"
-        } else {
-            "任务栏空间不足"
-        });
+        if target.is_some() {
+            self.display.state = if visible(self.widget) {
+                State::Visible
+            } else {
+                State::Failed
+            };
+        }
+        if !cfg!(test) && !self.in_menu && self.drag.is_none() && self.display.should_notify(now) {
+            self.tray(Some(tr(
+                "仅显示托盘图标。右键选择「任务栏显示诊断」查看原因并自动适配。",
+                "Tray icon only. Right-click it and select Taskbar diagnostics to check and fit the widget.",
+            )));
+        }
+        self.visibility(self.display.state.label().0);
         self.last_position = target;
     }
 
@@ -606,7 +695,11 @@ impl App {
             _ => pos.x - w / 2,
         }
         .clamp(margin, (screen_w - w - margin).max(margin));
-        let y = (bottom - margin - h).max(margin);
+        let y = if bar.t == 0 && bar.h() > 0 {
+            (bar.b + margin).min((screen_h - h - margin).max(margin))
+        } else {
+            (bottom - margin - h).max(margin)
+        };
         self.pinned = pin;
         self.shown_at = Instant::now();
         self.leave_at = None;
@@ -631,7 +724,7 @@ impl App {
     }
 
     fn hover(&mut self, now: Instant) {
-        if self.in_menu || self.foreground.popup {
+        if self.in_menu || self.foreground.popup || self.pending.is_some() || self.drag.is_some() {
             self.hover_at = None;
             return;
         }
@@ -699,6 +792,145 @@ impl App {
         self.hover(now);
     }
 
+    fn save(&mut self) {
+        if !self.offline && self.view.appearance.save().is_err() {
+            self.tray(Some(tr(
+                "设置已生效，但无法保存。请检查本地目录权限。",
+                "Settings applied but could not be saved. Check folder permissions.",
+            )));
+        }
+    }
+
+    fn clear_edit(&mut self) {
+        let captured = self.pending.take().is_some() || self.drag.is_some_and(|d| d.down);
+        self.drag = None;
+        if self.view.edit != 0 {
+            self.view.edit = 0;
+            repaint(self.widget);
+        }
+        if captured {
+            self.double_click = true;
+            unsafe {
+                ReleaseCapture();
+            }
+        }
+    }
+
+    fn end_adjust(&mut self, commit: bool) {
+        let drag = self.drag;
+        self.clear_edit();
+        if commit && drag.is_some_and(|d| d.moved) {
+            if let Some(slot) = drag.and_then(|d| d.valid) {
+                self.view.appearance.placement.remember(self.last_bar, slot);
+                self.save();
+            } else if drag.is_some() && !cfg!(test) {
+                self.tray(Some(tr(
+                    "此处空间不足，已取消调整。",
+                    "No room here. Move cancelled.",
+                )));
+            }
+        }
+        self.position(Instant::now());
+    }
+
+    fn begin_adjust(&mut self, start: Option<Point>) {
+        let Some(slot) = self.last_position else {
+            return;
+        };
+        self.pending = None;
+        self.close();
+        self.drag = Some(docking::Drag::new(slot, start));
+        unsafe {
+            SetForegroundWindow(self.widget);
+            if start.is_some() {
+                SetCapture(self.widget);
+            }
+        }
+        self.position(Instant::now());
+    }
+
+    fn layout_action(&mut self, id: i32) {
+        let was_enabled = !self.view.appearance.hidden;
+        self.clear_edit();
+        self.close();
+        match id {
+            5 => self.view.appearance.hidden = !self.view.appearance.hidden,
+            6 => {
+                let p = &mut self.view.appearance.placement;
+                p.dock = crate::placement::FREE;
+                p.anchor = Prefs::default().anchor;
+                p.span = 0;
+                self.view.appearance.hidden = false;
+            }
+            AUTO_FIT => {
+                self.rescan(Instant::now());
+                let p = &mut self.view.appearance.placement;
+                p.size = 0;
+                p.anchor = Prefs::default().anchor;
+                p.span = 0;
+                p.dock = crate::placement::AUTO;
+                p.avoid = true;
+                p.priority = 0;
+                self.view.appearance.hidden = false;
+            }
+            docking::ADJUST => self.view.appearance.hidden = false,
+            _ => {
+                let prefs = &mut self.view.appearance.placement;
+                if id == 40033
+                    && prefs.avoid
+                    && prefs.dock == crate::placement::FREE
+                    && prefs.span == 0
+                {
+                    if let Some(slot) = self.last_position {
+                        prefs.remember(self.last_bar, slot);
+                    }
+                }
+                docking::apply(prefs, id);
+                if id == docking::RESET {
+                    self.view.appearance.hidden = false;
+                }
+            }
+        }
+        if id != docking::ADJUST || !was_enabled {
+            self.save();
+        }
+        self.position(Instant::now());
+        if id == docking::ADJUST && self.last_position.is_some() {
+            self.begin_adjust(None);
+            if !cfg!(test) {
+                self.tray(Some(tr(
+                    "拖动或按 ← → 微调，Enter 确认，Esc 取消。",
+                    "Drag or use arrows. Enter saves, Esc cancels.",
+                )));
+            }
+        } else if !self.view.appearance.hidden
+            && self.last_position.is_none()
+            && !cfg!(test)
+            && id != AUTO_FIT
+        {
+            self.tray(Some(tr(
+                "暂无可用位置，可在托盘菜单选择「自动适配任务栏」。",
+                "No suitable slot. Try Auto-fit to taskbar from the tray.",
+            )));
+        }
+    }
+
+    fn diagnostics(&self) -> String {
+        let hwnd = taskbar::handle();
+        let (bar, _, dpi) = taskbar::bounds(hwnd);
+        let slot = self
+            .last_position
+            .filter(|_| visible(self.widget))
+            .map(|_| rect(self.widget));
+        let blocked = slot.is_some_and(|r| unsafe {
+            WindowFromPoint(Point {
+                x: r.l + r.w() / 2,
+                y: r.t + r.h() / 2,
+            }) != self.widget
+        });
+        self.display.message(bar, dpi, slot, blocked)
+    }
+
     fn action(&mut self, id: i32) {
         match id {
             WEEK | MONTH | KEEP => {
@@ -737,16 +969,7 @@ impl App {
             paint::VERIFY => self.verify(),
             paint::CLOSE => self.close(),
             4 => self.open(true),
-            5 => {
-                self.overlay = !self.overlay;
-                self.close();
-                self.position(Instant::now());
-            }
-            6 => {
-                self.anchor = DEFAULT_ANCHOR;
-                self.overlay = true;
-                self.position(Instant::now());
-            }
+            5 | 6 | AUTO_FIT | docking::FIRST..=docking::LAST => self.layout_action(id),
             7 => unsafe {
                 PostQuitMessage(0);
             },
@@ -781,12 +1004,7 @@ impl App {
                         }
                     }
                     self.update(None);
-                    if !self.offline && self.view.appearance.save().is_err() {
-                        self.tray(Some(tr(
-                            "设置已生效，但无法保存。请检查本地目录权限。",
-                            "Settings applied but could not be saved. Check folder permissions.",
-                        )));
-                    }
+                    self.save();
                 }
             }
         }
@@ -811,6 +1029,8 @@ impl App {
             0x0014 => return Some(1),
             0x0113 if panel && w == 1 => self.tick(),
             0x0082 if h == self.widget => {
+                docking::forget(h);
+                self.clear_edit();
                 self.widget = 0;
                 return None;
             }
@@ -826,15 +1046,41 @@ impl App {
                     PostQuitMessage(0)
                 }
             }
+            0x0100 if self.drag.is_some() && matches!(w, 13 | 27 | 37 | 39) => {
+                if w == 13 || w == 27 {
+                    self.end_adjust(w == 13)
+                } else if let Some(d) = &mut self.drag {
+                    if !d.down {
+                        d.step(if w == 37 { -1 } else { 1 }, self.last_bar);
+                        self.position(Instant::now());
+                    }
+                }
+            }
             0x0100 if w == 27 => self.close(),
             0x0006 if panel && w & 0xffff == 0 && self.pinned => self.close(),
-            0x0201 if !panel && w & 8 != 0 => {
-                self.close();
-                self.drag = Some(cursor().x - rect(h).l);
-                SetCapture(h);
+            0x0201 if !panel => {
+                self.double_click = false;
+                if w & 8 != 0 || self.drag.is_some() {
+                    self.begin_adjust(Some(cursor()));
+                } else if !self.view.appearance.placement.locked {
+                    self.pending = Some(cursor());
+                    SetCapture(h);
+                }
             }
-            0x0200 if !panel && self.drag.is_some() => {
-                self.position(Instant::now());
+            0x0200 if !panel => {
+                if let Some(p) = self.pending {
+                    let q = cursor();
+                    if (q.x - p.x).abs().max((q.y - p.y).abs()) >= px(4, self.dpi) {
+                        self.begin_adjust(Some(p));
+                    }
+                } else if self.drag.is_some_and(|d| d.down) {
+                    self.position(Instant::now());
+                }
+            }
+            0x0215 | 0x001f | 0x0008
+                if !panel && (self.drag.is_some() || self.pending.is_some()) =>
+            {
+                self.end_adjust(false);
             }
             0x0201 if panel => {
                 self.pressed = self.hit(l);
@@ -856,8 +1102,14 @@ impl App {
                 self.action(id);
             }
             0x0202 if !panel => {
-                if self.drag.take().is_some() {
+                if self.pending.take().is_some() {
                     ReleaseCapture();
+                }
+                if self.drag.is_some() {
+                    self.position(Instant::now());
+                    if self.drag.is_some() {
+                        self.end_adjust(true);
+                    }
                 } else if !std::mem::take(&mut self.double_click) && w & 8 == 0 {
                     if visible(self.panel) && self.pinned {
                         self.close()
@@ -865,6 +1117,9 @@ impl App {
                         self.open(true)
                     }
                 }
+            }
+            0x0203 if !panel && (w & 8 != 0 || self.drag.is_some()) => {
+                self.begin_adjust(Some(cursor()))
             }
             0x0203 if !panel => {
                 self.double_click = true;
@@ -882,6 +1137,9 @@ impl App {
                 }
             }
             0x0205 => {
+                if self.drag.is_some() {
+                    self.end_adjust(false);
+                }
                 PostMessageW(self.widget, MENU, 0, 0);
             }
             TRAY => match l as u32 {
@@ -985,7 +1243,7 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
         let Some((enabled, appearance)) = access(|app| {
             app.close();
             app.in_menu = true;
-            (app.overlay, app.view.appearance)
+            (!app.view.appearance.hidden, app.view.appearance)
         }) else {
             return 0;
         };
@@ -1009,10 +1267,15 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
             (10, tr("外观", "Appearance")),
             (LANGUAGE, "语言 / Language"),
             (5, tr("任务栏显示", "Show on taskbar")),
+            (DIAGNOSTICS, tr("任务栏显示诊断…", "Taskbar diagnostics…")),
+            (AUTO_FIT, tr("自动适配任务栏", "Auto-fit to taskbar")),
             (6, tr("恢复默认位置", "Reset position")),
             (0, ""),
             (7, tr("退出 Codex Link", "Exit Codex Link")),
         ] {
+            if id == 5 {
+                docking::append(m, appearance.placement);
+            }
             let (flags, item) = match id {
                 0 => (0x800, 0),
                 LANGUAGE => (0x10, language_menu(appearance.language) as usize),
@@ -1030,7 +1293,21 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
         SetForegroundWindow(h);
         let id = TrackPopupMenu(m, 0x100 | 2 | 0x20, p.x, p.y, 0, h, null());
         DestroyMenu(m);
-        let id = if confirm_cleanup(h, id, appearance.retention) {
+        let id = if id == DIAGNOSTICS {
+            // Release the App borrow before entering the modal message loop.
+            let summary = access(|a| a.diagnostics()).unwrap_or_default();
+            let title = format!(
+                "{} {} · {}",
+                "Codex Link",
+                env!("CARGO_PKG_VERSION"),
+                tr("任务栏显示诊断", "Taskbar diagnostics")
+            );
+            if MessageBoxW(h, wide(&summary).as_ptr(), wide(&title).as_ptr(), 0x124) == 6 {
+                AUTO_FIT
+            } else {
+                0
+            }
+        } else if confirm_cleanup(h, id, appearance.retention) {
             id
         } else {
             0
@@ -1120,7 +1397,9 @@ pub fn run() {
             let other = FindWindowW(wide(WIDGET).as_ptr(), null());
             if other != 0 {
                 PostMessageW(other, OPEN, 0, 0);
-            } else if FindWindowW(wide("CodexLink.Network.Monitor.v1").as_ptr(), null()) != 0 {
+            } else if FindWindowW(wide("CodexLink.Network.Monitor.v2").as_ptr(), null()) != 0
+                || FindWindowW(wide("CodexLink.Network.Monitor.v1").as_ptr(), null()) != 0
+            {
                 Appearance::load().language.apply();
                 MessageBoxW(0,wide(tr("旧版 Codex Link 正在运行。请先右键单击旧版悬窗或托盘图标，选择“退出 Codex Link”，再打开新版。", "An older version is running. Exit it from the widget or tray menu before opening Codex Link.")).as_ptr(),wide(crate::VERSION_LABEL).as_ptr(),64);
             }
@@ -1244,11 +1523,108 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Interactive Windows desktop only. No real network or saved settings."]
+    fn placement_smoke() {
+        let (w, p) = unsafe { start(true).unwrap() };
+        pump(1550);
+        access(|a| {
+            assert!(visible(w), "{}", a.diagnostics());
+            for (id, width) in [(40003, taskbar::MINI), (40002, taskbar::SLIM)] {
+                a.action(id);
+                assert!(visible(w), "{}", a.diagnostics());
+                assert_eq!(taskbar::widget_width(rect(w), a.dpi), width);
+            }
+            a.action(40003);
+            let before = rect(w);
+            let prefs = a.view.appearance.placement;
+            a.action(docking::ADJUST);
+            assert_eq!(a.view.edit, 1);
+            unsafe {
+                a.message(w, 0x0100, 39, 0);
+            }
+            let step = if a.view.edit == 2 { 39 } else { 37 };
+            unsafe {
+                a.message(w, 0x0100, 27, 0);
+            }
+            assert!(a.drag.is_none());
+            assert_eq!(a.view.appearance.placement, prefs);
+            assert_eq!(rect(w), before);
+            a.action(docking::ADJUST);
+            unsafe {
+                a.message(w, 0x0100, step, 0);
+            }
+            assert_eq!(a.view.edit, 2);
+            let shifted = rect(w);
+            assert_eq!((shifted.l - before.l).abs(), 1);
+            unsafe {
+                a.message(w, 0x0100, 13, 0);
+            }
+            assert_eq!(rect(w), shifted);
+            let saved = a.view.appearance.placement;
+            assert!(saved.span > 0);
+            a.action(docking::ADJUST);
+            a.drag.as_mut().unwrap().step(a.last_bar.w(), a.last_bar);
+            a.position(Instant::now());
+            assert_eq!(a.view.edit, 4);
+            unsafe {
+                a.message(w, 0x0100, 13, 0);
+            }
+            assert_eq!(a.view.appearance.placement, saved);
+            assert_eq!(rect(w), shifted);
+            a.action(docking::RESET);
+            assert_eq!(a.view.appearance.placement, Prefs::default());
+            println!("Keyboard move {before:?} -> {shifted:?}, escape and invalid drop restored.");
+        })
+        .unwrap();
+        unsafe {
+            finish(w, p);
+        }
+    }
+
+    #[test]
+    #[ignore = "Run both projects' paired_desktop tests together on a Windows desktop"]
+    fn paired_desktop() {
+        let (w, p) = unsafe { start(true).unwrap() };
+        let mut matched = None;
+        for _ in 0..50 {
+            pump(125);
+            let test = access(|a| {
+                let peers =
+                    docking::neighbors(w, true, a.last_bar, a.view.appearance.placement, None);
+                let peer = peers.actual?;
+                peers.request.peer?;
+                if !visible(w) {
+                    return None;
+                }
+                let slot = rect(w);
+                assert!(taskbar::in_bar(a.last_bar, slot));
+                assert!(docking::separate(slot, peer), "overlap: {slot:?} {peer:?}");
+                assert!(a.buttons.iter().all(|b| docking::separate(slot, *b)));
+                Some((slot, peer))
+            })
+            .flatten();
+            if let Some(pair) = test {
+                matched = Some(pair);
+                break;
+            }
+        }
+        let (slot, peer) = matched.expect("Both widgets must have a safe slot");
+        println!("paired: {slot:?} / {peer:?}");
+        pump(850);
+        assert!(visible(w));
+        assert_eq!(rect(w), slot);
+        pump(400);
+        unsafe {
+            finish(w, p);
+        }
+    }
+
+    #[test]
     #[ignore = "Interactive Windows desktop only, simulated data, no network"]
     fn desktop_smoke() {
         let (w, p) = unsafe { start(true).unwrap() };
         access(|a| {
-            a.anchor = 400;
+            a.view.appearance.placement.anchor = 400;
             a.view.report = journal::Report {
                 ready: true,
                 logging: true,
@@ -1301,6 +1677,22 @@ mod tests {
         pump(200);
         check_window(w);
         access(|a| {
+            assert!(a.diagnostics().contains("DPI"));
+            a.action(5);
+            assert!(!visible(w));
+            assert!(a.diagnostics().contains("Show on taskbar is off"));
+            a.action(AUTO_FIT);
+            assert!(!a.view.appearance.hidden);
+            assert_eq!(a.view.appearance.placement.anchor, Prefs::default().anchor);
+            a.view.appearance.placement = Prefs {
+                anchor: 400,
+                ..Default::default()
+            };
+        })
+        .unwrap();
+        pump(1100);
+        check_window(w);
+        access(|a| {
             a.action(LANG_ZH);
             assert!(!crate::i18n::english());
         })
@@ -1317,6 +1709,10 @@ mod tests {
                         Appearance {
                             style,
                             theme,
+                            placement: Prefs {
+                                anchor: 400,
+                                ..Default::default()
+                            },
                             ..Default::default()
                         }
                     );

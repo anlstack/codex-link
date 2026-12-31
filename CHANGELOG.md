@@ -1,3 +1,23 @@
+# Codex Link v0.7.0
+
+Windows x64 · 简体中文 / English · MIT
+
+- 仅看到托盘图标时，右键选择「任务栏显示诊断…」查看原因。「自动适配任务栏」会重新寻找空位，较矮的任务栏可用单行布局。
+- 新增四种显示尺寸、六种任务栏定位方式和三种布局优先级。右键小窗或托盘图标即可设置。
+- 按住 Ctrl 拖动小窗，按住 Shift 临时关闭磁吸。也可在「调整位置…」中用方向键微调，Enter 保存，Esc 取消。
+- SystemPulse v0.8.0 与 Codex Link v0.7.0 可共同分配任务栏空位。临时避让不会改写已确认的位置。
+- 运行新版前，请从托盘退出旧版。下载正式版时，请在 Assets 选择 `CodexLink-v0.7.0-Windows-x64.zip`，完整解压后运行 `CodexLink.exe`。GitHub 的 Source code 压缩包只包含源码。默认会自动检测 ChatGPT 公网站点，只有手动「验证对话」可能消耗 Codex 额度。
+
+### English
+
+Right-click the tray icon and choose **Taskbar diagnostics…** if the widget is missing. **Auto-fit to taskbar** checks for space again. Short taskbars can use a single row.
+
+Choose from four sizes, six placement modes and three layout priorities. Ctrl + drag moves the widget. Hold Shift to suspend snapping or choose Adjust position to use the arrow keys, Enter and Esc. Both apps coordinate their positions and remember your preferences independently.
+
+Exit the older instance from the tray. Under Assets, download `CodexLink-v0.7.0-Windows-x64.zip`, extract all files and open `CodexLink.exe`. The Source code archives contain source files only. Site checks run automatically by default. Only Verify chat can use Codex quota.
+
+---
+
 # Codex Link v0.6.0
 
 Windows x64 · 简体中文 / English · MIT

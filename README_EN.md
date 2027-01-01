@@ -8,7 +8,7 @@ Formerly **Codex Link**. The new version keeps your existing settings and log fo
 
 **[Download for Windows x64](https://github.com/anlstack/ai-link-check/releases/latest)**　·　[Changelog](CHANGELOG.md)　·　[MIT](LICENSE)
 
-> **Portable v1.0.0**　[AILinkCheck-v1.0.0-Windows-x64.zip](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/AILinkCheck-v1.0.0-Windows-x64.zip) · [SHA-256 checksums](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/SHA256SUMS.txt)
+> **Portable v1.0.1**　[AILinkCheck-v1.0.1-Windows-x64.zip](https://github.com/anlstack/ai-link-check/releases/download/v1.0.1/AILinkCheck-v1.0.1-Windows-x64.zip) · [SHA-256 checksums](https://github.com/anlstack/ai-link-check/releases/download/v1.0.1/SHA256SUMS.txt)
 
 ## Select a platform
 

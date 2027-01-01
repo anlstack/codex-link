@@ -8,7 +8,7 @@
 
 **[下载 Windows x64 版](https://github.com/anlstack/ai-link-check/releases/latest)**　·　[更新日志](CHANGELOG.md)　·　[MIT](LICENSE)
 
-> **v1.0.0 免安装版**　[AILinkCheck-v1.0.0-Windows-x64.zip](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/AILinkCheck-v1.0.0-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/SHA256SUMS.txt)
+> **v1.0.1 免安装版**　[AILinkCheck-v1.0.1-Windows-x64.zip](https://github.com/anlstack/ai-link-check/releases/download/v1.0.1/AILinkCheck-v1.0.1-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/anlstack/ai-link-check/releases/download/v1.0.1/SHA256SUMS.txt)
 
 ## 选择检测目标
 

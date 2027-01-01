@@ -111,6 +111,9 @@ pub fn copy_text(dst: &mut [u16], s: &str) {
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> H;
+    fn LoadLibraryExW(name: *const u16, file: H, flags: u32) -> H;
+    fn GetProcAddress(module: H, name: *const u8) -> *const ();
+    fn FreeLibrary(module: H) -> i32;
     pub fn CreateMutexW(attributes: H, owner: i32, name: *const u16) -> H;
     pub fn GetLastError() -> u32;
     pub fn CloseHandle(h: H) -> i32;
@@ -255,6 +258,46 @@ extern "system" {
         size: *mut u32,
     ) -> i32;
 }
+// Peek exclusion is per HWND. Do not change the system setting or the
+// preview behavior of the details panel.
+pub const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031e;
+
+#[cfg(test)]
+thread_local! {
+    // This attribute is set-only. Inspect calls made on the test UI thread.
+    pub static PEEK_CALLS: std::cell::RefCell<Vec<(H, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn exclude_from_peek(hwnd: H) {
+    const DWMWA_EXCLUDED_FROM_PEEK: u32 = 12;
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+    type SetAttribute = unsafe extern "system" fn(H, u32, *const std::ffi::c_void, u32) -> i32;
+
+    // Optional, like the other dynamically loaded Windows services. No
+    // dependency on a DWM import library, and no work on ordinary ticks.
+    unsafe {
+        let module = LoadLibraryExW(wide("dwmapi.dll").as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if module == 0 {
+            return;
+        }
+        let addr = GetProcAddress(module, c"DwmSetWindowAttribute".as_ptr().cast());
+        if !addr.is_null() {
+            // Win32 DwmSetWindowAttribute signature. The DLL stays loaded for this call.
+            let set: SetAttribute = std::mem::transmute(addr);
+            let enabled: i32 = 1; // Win32 BOOL
+            let _hr = set(
+                hwnd,
+                DWMWA_EXCLUDED_FROM_PEEK,
+                std::ptr::from_ref(&enabled).cast(),
+                size_of::<i32>() as u32,
+            );
+            #[cfg(test)]
+            PEEK_CALLS.with(|calls| calls.borrow_mut().push((hwnd, _hr)));
+        }
+        FreeLibrary(module);
+    }
+}
+
 pub fn dark_mode() -> bool {
     let mut light = 1;
     unsafe {

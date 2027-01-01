@@ -1,3 +1,23 @@
+# AI Link Check v1.0.1
+
+Windows x64 · 简体中文 / English · MIT
+
+- 将鼠标停在其他应用的任务栏缩略图上时，AI Link Check 的任务栏小窗会保持可见。详情面板仍跟随 Windows 的预览效果。
+- 资源管理器重启或小窗重建后，程序会重新应用此设置。如果任务栏盖住小窗，程序会在原位置尝试恢复显示，最多三次，不抢走键盘焦点。
+- 无需更改 Windows 的全局设置。全屏应用和自动隐藏任务栏的行为保持不变。
+
+下载 `AILinkCheck-v1.0.1-Windows-x64.zip` 和 `SHA256SUMS.txt`，校验后完整解压。从托盘退出旧版，再运行 `AILinkCheck.exe`。中英文说明见 `README.txt`。
+
+### English
+
+- The AI Link Check taskbar widget stays visible when you hover over another app’s thumbnail in Windows Peek. The details panel still follows the normal preview effect.
+- The widget reapplies this setting after Explorer restarts or the widget is recreated. If the taskbar covers it, the widget makes up to three attempts to restore visibility in place without taking keyboard focus.
+- No global Windows settings change. Full-screen apps and auto-hidden taskbars keep their existing behavior.
+
+Verify `AILinkCheck-v1.0.1-Windows-x64.zip` against `SHA256SUMS.txt` and extract the entire ZIP. Exit the previous version from the system tray, then run `AILinkCheck.exe`. See `README.txt` for bilingual instructions.
+
+---
+
 # AI Link Check v1.0.0
 
 Windows x64 · 简体中文 / English · MIT

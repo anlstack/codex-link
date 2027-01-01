@@ -1,6 +1,6 @@
 [package]
 name = "ai-link-check"
-version = "1.0.0"
+version = "1.0.1"
 description = "Windows taskbar diagnostics for Codex, Claude and Gemini with optional manual chat checks"
 license = "MIT"
 repository = "https://github.com/anlstack/ai-link-check"

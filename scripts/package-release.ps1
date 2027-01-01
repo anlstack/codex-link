@@ -50,8 +50,8 @@ $tag = "v$($Matches[1])"
 $app = 'AILinkCheck'
 $preview = $PSCmdlet.ParameterSetName -eq 'TestPackage'
 $portable = $PSCmdlet.ParameterSetName -eq 'Portable'
-if ($portable -and (-not $PortableRelease -or $tag -cne 'v1.0.0' -or $source.Name -ine 'ai-link-check.exe')) {
-    throw 'The portable exception is limited to the v1.0.0 Cargo build.'
+if ($portable -and (-not $PortableRelease -or $tag -cne 'v1.0.1' -or $source.Name -ine 'ai-link-check.exe')) {
+    throw 'The portable exception is limited to the v1.0.1 Cargo build.'
 }
 if ($preview) {
     if (-not $TestPackage -or $env:GITHUB_ACTIONS -eq 'true' -or $tag -notmatch '-test\.\d+$') {

@@ -62,7 +62,7 @@ jobs:
           overwrite: true
 
   sign:
-    if: github.ref != 'refs/tags/v1.0.0'
+    if: github.ref != 'refs/tags/v1.0.1'
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15
@@ -122,8 +122,8 @@ jobs:
     needs: [build, sign]
     if: >-
       !cancelled() && needs.build.result == 'success' &&
-      ((github.ref == 'refs/tags/v1.0.0' && needs.sign.result == 'skipped') ||
-       (github.ref != 'refs/tags/v1.0.0' && needs.sign.result == 'success'))
+      ((github.ref == 'refs/tags/v1.0.1' && needs.sign.result == 'skipped') ||
+       (github.ref != 'refs/tags/v1.0.1' && needs.sign.result == 'success'))
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:
@@ -135,7 +135,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ github.ref == 'refs/tags/v1.0.0' && 'unsigned-build' || 'signed-build' }}
+          name: ${{ github.ref == 'refs/tags/v1.0.1' && 'unsigned-build' || 'signed-build' }}
           path: verified
 
       - name: Build the portable ZIP
@@ -143,7 +143,7 @@ jobs:
         env:
           PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
         run: |
-          if ($env:GITHUB_REF -ceq 'refs/tags/v1.0.0') {
+          if ($env:GITHUB_REF -ceq 'refs/tags/v1.0.1') {
             ./scripts/package-release.ps1 -Binary 'verified/ai-link-check.exe' -PortableRelease -OutputDirectory 'package'
           } else {
             ./scripts/package-release.ps1 -Binary 'verified/ai-link-check.exe' -Publisher $env:PUBLISHER -OutputDirectory 'package'

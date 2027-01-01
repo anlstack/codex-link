@@ -84,6 +84,18 @@ pub struct Foreground {
 }
 
 impl Foreground {
+    const MAX_Z_ATTEMPTS: u8 = 3;
+
+    pub fn check_z_order(&self, now: std::time::Instant, scan: bool) -> bool {
+        // After a confirmed obstruction, retry on existing ticks instead of
+        // waiting several seconds for the next taskbar scan.
+        scan || self.hold(now) || (1..Self::MAX_Z_ATTEMPTS).contains(&self.z_attempts)
+    }
+
+    pub fn reset_z_order(&mut self) {
+        self.z_attempts = 0;
+    }
+
     fn fullscreen(&mut self, fg: H, tray: H, screen: Rect) -> bool {
         let bounds = rect(fg);
         let full = covers_screen(bounds, screen);
@@ -148,7 +160,7 @@ impl Foreground {
             self.z_attempts = 0;
             return false;
         }
-        if self.z_attempts >= 3 {
+        if self.z_attempts >= Self::MAX_Z_ATTEMPTS {
             return false;
         }
         self.z_attempts += 1;
@@ -745,11 +757,18 @@ mod tests {
     #[test]
     fn z_order_repair_is_bounded_and_can_rearm() {
         let mut fg = Foreground::default();
-        for _ in 0..3 {
+        let now = std::time::Instant::now();
+        assert!(!fg.check_z_order(now, false));
+        assert!(fg.check_z_order(now, true));
+        for attempt in 1..=3 {
             assert!(fg.retry_z_order(true));
+            assert_eq!(fg.check_z_order(now, false), attempt < 3);
         }
         assert!(!fg.retry_z_order(true));
         assert!(!fg.retry_z_order(false));
+        assert!(fg.retry_z_order(true));
+        fg.reset_z_order();
+        assert!(!fg.check_z_order(now, false));
         assert!(fg.retry_z_order(true));
     }
 

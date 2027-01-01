@@ -612,6 +612,13 @@ impl App {
         self.next_scan = now;
     }
 
+    fn protect_widget(&mut self) {
+        if self.widget != 0 {
+            exclude_from_peek(self.widget);
+            self.foreground.reset_z_order();
+        }
+    }
+
     fn position(&mut self, now: Instant) {
         use taskbar::State;
         let (shell, bar, dpi) = match taskbar::geometry(&mut self.foreground) {
@@ -646,6 +653,9 @@ impl App {
             unsafe {
                 SetWindowLongPtrW(self.widget, -8, shell);
             }
+            // First attachment, a replacement widget and TaskbarCreated all
+            // pass here before the widget is shown.
+            self.protect_widget();
         }
         if layout_changed {
             self.clear_edit();
@@ -767,7 +777,7 @@ impl App {
                 if self.last_position != Some(r) {
                     repaint(self.widget);
                 }
-            } else if self.foreground.hold(now) || scan {
+            } else if self.foreground.check_z_order(now, scan) {
                 // A second topmost popup can leave the taskbar above its
                 // owned widgets. Repair only the Z order, without activation.
                 let hit = unsafe {
@@ -790,6 +800,7 @@ impl App {
                             KEEP_POSITION_AND_FOCUS,
                         );
                     }
+                    repaint(self.widget);
                 }
             }
         } else if visible(self.widget) {
@@ -1172,6 +1183,11 @@ impl App {
                 docking::forget(h);
                 self.clear_edit();
                 self.widget = 0;
+                return None;
+            }
+            WM_DWMCOMPOSITIONCHANGED if h == self.widget => {
+                self.protect_widget();
+                repaint(h);
                 return None;
             }
             0x001a | 0x031a | 0x007e | 0x02e0 => {
@@ -1864,6 +1880,52 @@ mod tests {
         .unwrap();
         unsafe {
             finish(w, p);
+        }
+    }
+
+    #[test]
+    #[ignore = "Interactive Windows desktop, only simulated data and test windows"]
+    fn peek_lifecycle() {
+        fn check_calls(widget: H) {
+            PEEK_CALLS.with(|calls| {
+                let mut calls = calls.borrow_mut();
+                assert!(!calls.is_empty(), "missing DWM request");
+                for (hwnd, hr) in calls.drain(..) {
+                    assert_eq!(hwnd, widget, "only the taskbar widget may opt out");
+                    assert!(hr >= 0, "DWM rejected Peek exclusion: {hr:#x}");
+                }
+            });
+        }
+
+        PEEK_CALLS.with(|calls| calls.borrow_mut().clear());
+        let (w, panel) = unsafe { start(true).unwrap() };
+        pump(650);
+        check_calls(w);
+        access(|a| unsafe {
+            a.message(panel, WM_DWMCOMPOSITIONCHANGED, 0, 0);
+            PEEK_CALLS.with(|calls| assert!(calls.borrow().is_empty()));
+            a.message(w, WM_DWMCOMPOSITIONCHANGED, 0, 0);
+            check_calls(w);
+            // Emulate a shell restart notification without touching Explorer.
+            assert_ne!(a.taskbar_msg, 0);
+            a.message(panel, a.taskbar_msg, 0, 0);
+            a.tick();
+            check_calls(w);
+            a.tick();
+            PEEK_CALLS.with(|calls| assert!(calls.borrow().is_empty()));
+        })
+        .unwrap();
+
+        unsafe {
+            assert_ne!(DestroyWindow(w), 0);
+        }
+        pump(1200);
+        let replacement = access(|a| a.widget).unwrap();
+        assert_ne!(replacement, 0);
+        check_calls(replacement);
+        assert_eq!(unsafe { GetWindow(replacement, 4) }, taskbar::handle());
+        unsafe {
+            finish(replacement, panel);
         }
     }
 

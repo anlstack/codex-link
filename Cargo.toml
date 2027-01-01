@@ -1,9 +1,9 @@
 [package]
-name = "codex-link"
-version = "0.7.1"
-description = "Windows taskbar diagnostics for ChatGPT connectivity with optional Codex verification"
+name = "ai-link-check"
+version = "1.0.0"
+description = "Windows taskbar diagnostics for Codex, Claude and Gemini with optional manual chat checks"
 license = "MIT"
-repository = "https://github.com/anlstack/codex-link"
+repository = "https://github.com/anlstack/ai-link-check"
 edition = "2021"
 publish = false
 

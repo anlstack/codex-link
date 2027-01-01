@@ -34,6 +34,7 @@ extern "system" {
         ctx: usize,
     ) -> i32;
     fn WinHttpReceiveResponse(h: Http, reserved: *mut u8) -> i32;
+    fn WinHttpReadData(h: Http, buf: *mut u8, size: u32, read: *mut u32) -> i32;
     fn WinHttpQueryOption(h: Http, option: u32, buf: *mut Connection, size: *mut u32) -> i32;
     fn WinHttpQueryHeaders(
         h: Http,
@@ -82,7 +83,12 @@ fn wide(text: &str) -> Vec<u16> {
 
 // Probe a small public resource. Do not follow redirects to a captive portal,
 // reuse login cookies, disable certificate verification or call inference APIs.
-fn request(ws: bool, local: &mut Option<[u8; 128]>) -> Result<u16, u32> {
+fn fetch<T>(
+    host: &str,
+    path: &str,
+    ws: bool,
+    receive: impl FnOnce(Http, u16) -> Result<T, u32>,
+) -> Result<T, u32> {
     const AUTOMATIC_PROXY: u32 = 4;
     const SECURE: u32 = 0x0080_0000;
     const DISABLE_FEATURE: u32 = 63;
@@ -91,20 +97,15 @@ fn request(ws: bool, local: &mut Option<[u8; 128]>) -> Result<u16, u32> {
     const STATUS_CODE_AS_NUMBER: u32 = 19 | 0x2000_0000;
     unsafe {
         let session = Handle::new(WinHttpOpen(
-            wide(concat!("CodexLink/", env!("CARGO_PKG_VERSION"))).as_ptr(),
+            wide(concat!("AILinkCheck/", env!("CARGO_PKG_VERSION"))).as_ptr(),
             AUTOMATIC_PROXY,
             null(),
             null(),
             0,
         ))?;
         checked(WinHttpSetTimeouts(session.0, 3500, 4000, 4000, 6500))?;
-        let conn = Handle::new(WinHttpConnect(
-            session.0,
-            wide("chatgpt.com").as_ptr(),
-            443,
-            0,
-        ))?;
-        let path = wide(if ws { "/" } else { "/robots.txt" });
+        let conn = Handle::new(WinHttpConnect(session.0, wide(host).as_ptr(), 443, 0))?;
+        let path = wide(path);
         let req = Handle::new(WinHttpOpenRequest(
             conn.0,
             wide("GET").as_ptr(),
@@ -125,13 +126,6 @@ fn request(ws: bool, local: &mut Option<[u8; 128]>) -> Result<u16, u32> {
         }
         checked(WinHttpSendRequest(req.0, null(), 0, null(), 0, 0, 0))?;
         checked(WinHttpReceiveResponse(req.0, null_mut()))?;
-        const CONNECTION_INFO: u32 = 93;
-        let mut size = std::mem::size_of::<Connection>() as u32;
-        let mut info: Connection = std::mem::zeroed();
-        info.size = size;
-        if WinHttpQueryOption(req.0, CONNECTION_INFO, &mut info, &mut size) != 0 {
-            *local = Some(info.local);
-        }
         let (mut code, mut size) = (0, 4);
         checked(WinHttpQueryHeaders(
             req.0,
@@ -141,12 +135,56 @@ fn request(ws: bool, local: &mut Option<[u8; 128]>) -> Result<u16, u32> {
             &mut size,
             null_mut(),
         ))?;
+        receive(req.0, code as u16)
+    }
+}
+
+fn request(
+    target: crate::providers::Provider,
+    ws: bool,
+    local: &mut Option<[u8; 128]>,
+) -> Result<u16, u32> {
+    let path = if ws { "/" } else { "/robots.txt" };
+    fetch(target.host(), path, ws, |req, code| unsafe {
+        const CONNECTION_INFO: u32 = 93;
+        let mut size = std::mem::size_of::<Connection>() as u32;
+        let mut info: Connection = std::mem::zeroed();
+        info.size = size;
+        if WinHttpQueryOption(req, CONNECTION_INFO, &mut info, &mut size) != 0 {
+            *local = Some(info.local);
+        }
         if ws && code == 101 {
-            let upgraded = Handle::new(WinHttpWebSocketCompleteUpgrade(req.0, 0))?;
+            let upgraded = Handle::new(WinHttpWebSocketCompleteUpgrade(req, 0))?;
             WinHttpWebSocketShutdown(upgraded.0, 1000, null(), 0);
         }
-        Ok(code as u16)
-    }
+        Ok(code)
+    })
+}
+
+// The response can contain the caller's IP. Only return the display fields.
+pub fn exit_location() -> Option<crate::geo::Place> {
+    fetch("api.ip.sb", "/geoip", false, |req, status| {
+        if status != 200 {
+            return Ok(None);
+        }
+        let start = Instant::now();
+        let mut buf = [0u8; 2048];
+        let mut body = Vec::new();
+        while start.elapsed().as_secs() < 8 {
+            let mut n = 0;
+            checked(unsafe { WinHttpReadData(req, buf.as_mut_ptr(), buf.len() as u32, &mut n) })?;
+            if n == 0 {
+                return Ok(crate::geo::parse(&body));
+            }
+            if body.len() + n as usize > 16 * 1024 {
+                break;
+            }
+            body.extend_from_slice(&buf[..n as usize]);
+        }
+        Ok(None)
+    })
+    .ok()
+    .flatten()
 }
 
 // WINHTTP_CONNECTION_INFO, including SOCKADDR_STORAGE alignment on Windows.
@@ -162,10 +200,10 @@ pub struct Measurement {
     pub finished: SystemTime,
     pub via: &'static str,
 }
-pub fn measure(ws: bool) -> Measurement {
+pub fn measure(target: crate::providers::Provider, ws: bool) -> Measurement {
     let start = Instant::now();
     let mut local = None;
-    let result = request(ws, &mut local);
+    let result = request(target, ws, &mut local);
     let finished = SystemTime::now();
     let sample = Sample {
         when: Instant::now(),
@@ -195,12 +233,28 @@ pub fn ws_label(sample: Sample) -> String {
 mod tests {
     use super::*;
     #[test]
-    #[ignore = "Contacts public ChatGPT endpoints"]
+    #[ignore = "IP.SB will see the public exit IP. Run only with permission."]
+    fn public_exit() {
+        let place = exit_location().expect("No usable IP.SB location");
+        let mut lookup = crate::geo::Lookup::default();
+        let id = lookup.start(Instant::now(), true).unwrap();
+        lookup.finish(id, Some(place));
+        println!("Exit: {}", lookup.detail());
+    }
+
+    #[test]
+    #[ignore = "Contacts all three public AI sites"]
     fn public_network() {
-        let s = measure(false).sample;
-        println!("HTTPS: {} in {} ms", s.reason(), s.ms);
-        let w = measure(true).sample;
+        for target in crate::providers::ALL {
+            let s = measure(target, false).sample;
+            println!("{}: {} in {} ms", target.name(), s.reason(), s.ms);
+            assert!(s.result.is_ok(), "no HTTPS response from {}", target.name());
+        }
+    }
+    #[test]
+    #[ignore = "Contacts the public ChatGPT WebSocket endpoint"]
+    fn public_ws() {
+        let w = measure(crate::providers::Provider::Codex, true).sample;
         println!("WS: {} in {} ms", ws_label(w), w.ms);
-        assert!(s.success(), "public HTTPS endpoint failed");
     }
 }

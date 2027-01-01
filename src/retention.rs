@@ -97,7 +97,15 @@ fn ordinal(s: &str) -> Option<u32> {
 }
 
 fn header(suffix: &str) -> Option<&'static str> {
-    (suffix == ".csv").then_some("事件时间,发现时间,时区,事件,详情,")
+    match suffix {
+        ".csv" => Some("事件时间,发现时间,时区,事件,详情,"),
+        "-ai.csv" => Some(
+            crate::journal::HEADER
+                .trim_start_matches('\u{feff}')
+                .trim_end(),
+        ),
+        _ => None,
+    }
 }
 
 fn candidate(name: &str, today: u32, days: u32) -> Option<&'static str> {
@@ -236,6 +244,9 @@ mod tests {
             assert!(candidate(&format!("{v}{SUFFIX}"), date, 7).is_none());
         }
         assert!(candidate("2023-03-01-private.csv", date, 7).is_none());
+        assert!(candidate("2023-03-01-ai.csv", date, 7)
+            .unwrap()
+            .contains("AI平台"));
         assert_eq!(
             ordinal("2025-01-01").unwrap() - ordinal("2024-12-31").unwrap(),
             1

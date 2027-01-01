@@ -72,17 +72,23 @@ fn clock(at: SystemTime) -> Clock {
     );
     Clock { day, time, zone }
 }
+pub fn local_time() -> String {
+    clock(SystemTime::now()).time[11..19].to_owned()
+}
+
 pub fn directory() -> Option<PathBuf> {
     let base = PathBuf::from(env::var_os("LOCALAPPDATA")?);
     base.is_absolute()
         .then(|| base.join("CodexLink").join("logs"))
 }
 pub fn today(dir: &Path) -> PathBuf {
-    dir.join(format!("{}.csv", clock(SystemTime::now()).day))
+    dir.join(format!("{}-ai.csv", clock(SystemTime::now()).day))
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Report {
+    // In-memory only. Distinguish reconnections to another Wi-Fi with the same band.
+    pub network_revision: u64,
     pub link: Link,
     pub gp: Status,
     pub logging: bool,
@@ -127,6 +133,8 @@ pub struct Event {
     http: Option<u16>,
     error: Option<u32>,
     quality: Option<Summary>,
+    platform: &'static str,
+    region: String,
 }
 impl Event {
     pub fn new(kind: &'static str, detail: &'static str) -> Self {
@@ -140,7 +148,18 @@ impl Event {
             http: None,
             error: None,
             quality: None,
+            platform: "",
+            region: String::new(),
         }
+    }
+    pub fn target(mut self, target: crate::providers::Provider, region: Option<&str>) -> Self {
+        self.platform = target.name();
+        if let Some(code) =
+            region.filter(|code| code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()))
+        {
+            self.region = code.to_owned();
+        }
+        self
     }
     pub fn measurement(m: &Measurement, quality: Option<Summary>) -> Self {
         let mut e = Self::new(
@@ -176,7 +195,7 @@ impl Event {
     }
 }
 
-const HEADER:&str="\u{feff}事件时间,发现时间,时区,事件,详情,接入方式,Wi-Fi信号百分比,Wi-Fi频段,Wi-Fi接收速率Kbps,Wi-Fi发送速率Kbps,GP服务,GP虚拟网卡,GP隧道,GP协议,GP日志可读,请求接口,耗时ms,HTTP状态码,WinHTTP错误码,网络状态,响应中位数ms,延迟波动ms,成功率百分比,连续失败次数,有线接收速率Kbps,有线发送速率Kbps\r\n";
+pub(crate) const HEADER:&str="\u{feff}事件时间,发现时间,时区,事件,详情,接入方式,Wi-Fi信号百分比,Wi-Fi频段,Wi-Fi接收速率Kbps,Wi-Fi发送速率Kbps,GP服务,GP虚拟网卡,GP隧道,GP协议,GP日志可读,请求接口,耗时ms,HTTP状态码,WinHTTP错误码,网络状态,响应中位数ms,延迟波动ms,成功率百分比,连续失败次数,有线接收速率Kbps,有线发送速率Kbps,AI平台,出口地区IP.SB\r\n";
 fn num<T: ToString>(v: Option<T>) -> String {
     v.map_or_else(String::new, |x| x.to_string())
 }
@@ -235,6 +254,8 @@ fn encode(e: Event, report: Report, detected: &Clock) -> Row {
         num(q.map(|q| q.failed)),
         num(l.wired_receive),
         num(l.wired_transmit),
+        e.platform.into(),
+        e.region,
     ];
     // File day is the observation day. A late vendor event retains its own time.
     Row {
@@ -245,7 +266,7 @@ fn encode(e: Event, report: Report, detected: &Clock) -> Row {
 
 fn append(dir: &Path, row: &Row) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{}.csv", row.day));
+    let path = dir.join(format!("{}-ai.csv", row.day));
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     if file.metadata()?.len() == 0 {
         file.write_all(HEADER.as_bytes())?;
@@ -352,7 +373,14 @@ fn monitor(
             } else {
                 (Vec::new(), Status::default())
             };
+            let wifi = link::wifi_events();
+            let changed = dirty
+                || !wifi.is_empty()
+                || last.link.medium != l.medium
+                || last.link.gp_up != l.gp_up
+                || last.gp.tunnel != g.tunnel;
             let mut current = Report {
+                network_revision: last.network_revision.wrapping_add(u64::from(changed)),
                 link: l,
                 gp: g,
                 logging: true,
@@ -367,7 +395,7 @@ fn monitor(
                     writer.enqueue(encode(e, current, &now));
                 }
             };
-            for (at, label) in link::wifi_events() {
+            for (at, label) in wifi {
                 let mut e = Event::new("无线网络事件", label);
                 e.at = at;
                 record(e);
@@ -512,7 +540,8 @@ mod tests {
             via: "Wi-Fi",
         };
         let row = encode(
-            Event::measurement(&m, Some(h.summary())),
+            Event::measurement(&m, Some(h.summary()))
+                .target(crate::providers::Provider::Claude, Some("SG")),
             Report::default(),
             &clock(SystemTime::now()),
         );
@@ -520,6 +549,11 @@ mod tests {
         assert_eq!(cols.len(), HEADER.split(',').count());
         assert_eq!(&cols[15..19], &["Wi-Fi", "245", "200", ""]);
         assert_eq!(cols[22], "100");
+        assert_eq!(&cols[26..], &["Claude", "SG"]);
+        assert!(Event::new("", "")
+            .target(crate::providers::Provider::Codex, Some("1.2.3.4"))
+            .region
+            .is_empty());
         assert!(cols[2].starts_with("UTC"));
         assert_eq!(row.day.len(), 10);
         assert_eq!(cols[0].len(), 23);
@@ -567,6 +601,8 @@ mod tests {
     fn roundtrip() {
         let dir = env::temp_dir().join(format!("CodexLink-offline-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
+        let legacy = dir.join(format!("{}.csv", clock(SystemTime::now()).day));
+        fs::write(&legacy, "legacy content").unwrap();
         let j = Journal::at(Some(dir.clone()), true, false);
         let sample = Sample {
             when: Instant::now(),
@@ -607,9 +643,13 @@ mod tests {
         {
             assert!(text.contains(term));
         }
-        assert!(text.lines().all(|l| l.split(',').count() == 26));
+        assert!(text
+            .lines()
+            .all(|l| l.split(',').count() == HEADER.split(',').count()));
         assert!(!text.contains("暂停期间"));
         assert!(!text.contains("PANGP") && !text.contains("PanGPS.log"));
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), "legacy content");
+        fs::remove_file(legacy).unwrap();
         fs::remove_file(file).unwrap();
         fs::remove_dir(dir).unwrap();
     }

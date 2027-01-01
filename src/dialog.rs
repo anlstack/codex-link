@@ -25,37 +25,41 @@ impl Outcome {
     pub fn label(self) -> &'static str {
         match self {
             Self::Ok => "已收到完整回复",
-            Self::Missing => "未找到 VS Code 版 Codex",
-            Self::Login => "请先登录 Codex",
+            Self::Missing => "未配置对应客户端",
+            Self::Login => "请先登录对应客户端",
             Self::Account => "未确认 ChatGPT 登录方式",
             Self::Quota => "额度不足或请求限流",
             Self::Network => "对话连接失败",
             Self::Timeout => "验证超时",
             Self::Reply => "已回复，但内容与预期不符",
-            Self::Failed => "验证未完成，请检查 Codex",
-            Self::Local => "本机无法运行 Codex",
+            Self::Failed => "验证未完成，请检查客户端",
+            Self::Local => "本机无法运行客户端",
         }
     }
 }
 
 // Use only the bundled CLI. Never run a similarly named executable found
 // in the current project or an untrusted PATH directory.
-fn executable() -> Option<PathBuf> {
+pub(crate) const CHECK: &str = concat!(
+    "Reply with only the two uppercase letters OK. ",
+    "Do not use any tools, read files, or run commands."
+);
+
+pub(crate) fn bundled(prefix: &str, relative: &str) -> Option<PathBuf> {
     let home = PathBuf::from(env::var_os("USERPROFILE")?);
+    if !home.is_absolute() {
+        return None;
+    }
     let mut list = Vec::new();
     for dir in [".vscode", ".vscode-insiders", ".cursor"] {
         let Ok(entries) = fs::read_dir(home.join(dir).join("extensions")) else {
             continue;
         };
         for entry in entries.flatten() {
-            if !entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("openai.chatgpt-")
-            {
+            if !entry.file_name().to_string_lossy().starts_with(prefix) {
                 continue;
             }
-            let exe = entry.path().join("bin/windows-x86_64/codex.exe");
+            let exe = entry.path().join(relative);
             if let Ok(meta) = exe.metadata() {
                 if meta.is_file() {
                     list.push((meta.modified().ok(), exe));
@@ -69,14 +73,14 @@ fn executable() -> Option<PathBuf> {
     list.into_iter().max().map(|(_, exe)| exe)
 }
 
-struct EmptyDirectory(PathBuf);
+pub(crate) struct EmptyDirectory(pub(crate) PathBuf);
 impl EmptyDirectory {
-    fn create() -> io::Result<Self> {
+    pub(crate) fn create() -> io::Result<Self> {
         let id = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let path = env::temp_dir().join(format!("CodexLink-{}-{id}", std::process::id()));
+        let path = env::temp_dir().join(format!("AILinkCheck-{}-{id}", std::process::id()));
         fs::create_dir(&path)?;
         Ok(Self(path))
     }
@@ -95,12 +99,12 @@ fn capture(mut pipe: impl Read) -> Vec<u8> {
     buf
 }
 
-struct Output {
-    success: bool,
-    out: String,
-    err: String,
+pub(crate) struct Output {
+    pub(crate) success: bool,
+    pub(crate) out: String,
+    pub(crate) err: String,
 }
-fn run(exe: &Path, cwd: &Path, args: &[&str], timeout: u64) -> Result<Output, Outcome> {
+pub(crate) fn run(exe: &Path, cwd: &Path, args: &[&str], timeout: u64) -> Result<Output, Outcome> {
     let mut child = Command::new(exe)
         .current_dir(cwd)
         .args(args)
@@ -112,13 +116,25 @@ fn run(exe: &Path, cwd: &Path, args: &[&str], timeout: u64) -> Result<Output, Ou
         .map_err(|_| Outcome::Local)?;
     let stdout = child.stdout.take().ok_or(Outcome::Local)?;
     let stderr = child.stderr.take().ok_or(Outcome::Local)?;
-    let a = thread::spawn(move || capture(stdout));
-    let b = thread::spawn(move || capture(stderr));
+    // A CLI helper can keep inherited pipe handles open after its parent exits.
+    // Bound the wait for output as well as the wait for the CLI itself.
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = out_tx.send(capture(stdout));
+    });
+    thread::spawn(move || {
+        let _ = err_tx.send(capture(stderr));
+    });
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|_| Outcome::Local)? {
-            let out = a.join().unwrap_or_default();
-            let err = b.join().unwrap_or_default();
+            let out = out_rx
+                .recv_timeout(Duration::from_secs(2))
+                .map_err(|_| Outcome::Timeout)?;
+            let err = err_rx
+                .recv_timeout(Duration::from_secs(2))
+                .map_err(|_| Outcome::Timeout)?;
             return Ok(Output {
                 success: status.success(),
                 out: String::from_utf8_lossy(&out).trim().to_owned(),
@@ -135,15 +151,13 @@ fn run(exe: &Path, cwd: &Path, args: &[&str], timeout: u64) -> Result<Output, Ou
     }
 }
 
-fn interpret(output: Output) -> Outcome {
+pub(crate) fn interpret(output: Output) -> Outcome {
     // In plain exec mode stdout is the final assistant message only.
     if output.success && output.out == "OK" {
         return Outcome::Ok;
     }
-    if output.success && !output.out.is_empty() {
-        return Outcome::Reply;
-    }
-    let has = |words: &[&str]| words.iter().any(|w| output.err.contains(w));
+    let diagnostic = format!("{}\n{}", output.err, output.out).to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| diagnostic.contains(w));
     if has(&[
         "rate limit",
         "usage limit",
@@ -158,6 +172,13 @@ fn interpret(output: Output) -> Outcome {
         "401 unauthorized",
         "token expired",
         "sign in again",
+        "please log in",
+        "please login",
+        "authentication failed",
+        "authentication method",
+        "invalid api key",
+        "/login",
+        "login required",
     ]) {
         Outcome::Login
     } else if has(&[
@@ -168,54 +189,18 @@ fn interpret(output: Output) -> Outcome {
         "network error",
         "disconnected",
         "dns error",
+        "enotfound",
+        "econnreset",
+        "etimedout",
+        "fetch failed",
         "error sending request",
     ]) {
         Outcome::Network
+    } else if output.success && !output.out.is_empty() {
+        Outcome::Reply
     } else {
         Outcome::Failed
     }
-}
-
-fn check() -> Result<Outcome, Outcome> {
-    let exe = executable().ok_or(Outcome::Missing)?;
-    let empty = EmptyDirectory::create().map_err(|_| Outcome::Local)?;
-    let login = run(&exe, &empty.0, &["login", "status"], 12)?;
-    if !login.success {
-        return Err(Outcome::Login);
-    }
-    if !login.err.contains("logged in using chatgpt")
-        && !login
-            .out
-            .to_ascii_lowercase()
-            .contains("logged in using chatgpt")
-    {
-        return Err(Outcome::Account);
-    }
-    const CHECK: &str = concat!(
-        "Reply with only the two uppercase letters OK. ",
-        "Do not use any tools, read files, or run commands."
-    );
-    let args = [
-        "exec",
-        "--ephemeral",
-        "--ignore-user-config",
-        "--sandbox",
-        "read-only",
-        "--skip-git-repo-check",
-        "--no-read-memories",
-        "--no-subagents",
-        "--web-search",
-        "disabled",
-        "--color",
-        "never",
-        CHECK,
-    ];
-    let result = run(&exe, &empty.0, &args, 75)?;
-    Ok(interpret(result))
-}
-
-pub fn verify() -> Outcome {
-    check().unwrap_or_else(|e| e)
 }
 
 #[cfg(test)]
@@ -235,12 +220,15 @@ mod tests {
         assert_eq!(parse(true, "OK!", ""), Outcome::Reply);
         assert_eq!(parse(false, "", "usage limit"), Outcome::Quota);
         assert_eq!(parse(false, "", "not logged in"), Outcome::Login);
+        assert_eq!(parse(false, "Please run /login", ""), Outcome::Login);
+        assert_eq!(parse(false, "", "ENOTFOUND"), Outcome::Network);
+        assert_eq!(parse(true, "Quota exceeded", ""), Outcome::Quota);
     }
     #[test]
     #[ignore = "Uses Codex allowance, only run with explicit consent"]
     fn real_dialogue() {
         let start = Instant::now();
-        let status = verify();
+        let status = crate::providers::Provider::Codex.verify();
         println!("Codex: {:?} in {} ms", status, start.elapsed().as_millis());
         assert_eq!(status, Outcome::Ok);
     }

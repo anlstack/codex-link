@@ -40,13 +40,13 @@ jobs:
 
       - name: Check release binary for embedded private data
         shell: pwsh
-        run: ./scripts/check-privacy.ps1 -Binary 'target/release/codex-link.exe'
+        run: ./scripts/check-privacy.ps1 -Binary 'target/release/ai-link-check.exe'
 
       - name: Check that the release gate rejects an unsigned EXE
         shell: pwsh
         run: |
           try {
-            ./scripts/package-release.ps1 -VerifyOnly -Binary 'target/release/codex-link.exe' -Publisher 'Test'
+            ./scripts/package-release.ps1 -VerifyOnly -Binary 'target/release/ai-link-check.exe' -Publisher 'Test'
             throw 'The verification gate accepted an unsigned executable.'
           } catch {
             if ($_.Exception.Message -notlike '*Status: NotSigned*') { throw }
@@ -56,13 +56,13 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-build
-          path: target/release/codex-link.exe
+          path: target/release/ai-link-check.exe
           if-no-files-found: error
           retention-days: 1
           overwrite: true
 
   sign:
-    if: github.ref != 'refs/tags/v0.7.1'
+    if: github.ref != 'refs/tags/v1.0.0'
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15
@@ -105,7 +105,7 @@ jobs:
           endpoint: ${{ vars.SIGNING_ENDPOINT }}
           signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
-          files: '${{ github.workspace }}\signing\codex-link.exe'
+          files: '${{ github.workspace }}\signing\ai-link-check.exe'
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-build
-          path: signing/codex-link.exe
+          path: signing/ai-link-check.exe
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -122,8 +122,8 @@ jobs:
     needs: [build, sign]
     if: >-
       !cancelled() && needs.build.result == 'success' &&
-      ((github.ref == 'refs/tags/v0.7.1' && needs.sign.result == 'skipped') ||
-       (github.ref != 'refs/tags/v0.7.1' && needs.sign.result == 'success'))
+      ((github.ref == 'refs/tags/v1.0.0' && needs.sign.result == 'skipped') ||
+       (github.ref != 'refs/tags/v1.0.0' && needs.sign.result == 'success'))
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:
@@ -135,7 +135,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ github.ref == 'refs/tags/v0.7.1' && 'unsigned-build' || 'signed-build' }}
+          name: ${{ github.ref == 'refs/tags/v1.0.0' && 'unsigned-build' || 'signed-build' }}
           path: verified
 
       - name: Build the portable ZIP
@@ -143,16 +143,16 @@ jobs:
         env:
           PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
         run: |
-          if ($env:GITHUB_REF -ceq 'refs/tags/v0.7.1') {
-            ./scripts/package-release.ps1 -Binary 'verified/codex-link.exe' -PortableRelease -OutputDirectory 'package'
+          if ($env:GITHUB_REF -ceq 'refs/tags/v1.0.0') {
+            ./scripts/package-release.ps1 -Binary 'verified/ai-link-check.exe' -PortableRelease -OutputDirectory 'package'
           } else {
-            ./scripts/package-release.ps1 -Binary 'verified/codex-link.exe' -Publisher $env:PUBLISHER -OutputDirectory 'package'
+            ./scripts/package-release.ps1 -Binary 'verified/ai-link-check.exe' -Publisher $env:PUBLISHER -OutputDirectory 'package'
           }
 
       - name: Check ZIP contents against the verified build
         shell: pwsh
         run: |
-          $asset = "CodexLink-$env:GITHUB_REF_NAME-Windows-x64.zip"
+          $asset = "AILinkCheck-$env:GITHUB_REF_NAME-Windows-x64.zip"
           $zip = Join-Path 'package' $asset
           $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ((Get-Content -LiteralPath 'package/SHA256SUMS.txt' -Raw).Trim() -cne "$digest  $asset") {
@@ -160,21 +160,21 @@ jobs:
           }
           $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $zip).Path)
           try {
-            $expected = @('CodexLink/CodexLink.exe','CodexLink/README.txt','CodexLink/LICENSE.txt','CodexLink/SHA256SUMS.txt')
+            $expected = @('AILinkCheck/AILinkCheck.exe','AILinkCheck/README.txt','AILinkCheck/LICENSE.txt','AILinkCheck/SHA256SUMS.txt')
             if ($archive.Entries.Count -ne 4 -or (Compare-Object $expected $archive.Entries.FullName -CaseSensitive)) {
               throw 'Unexpected ZIP contents'
             }
           } finally { $archive.Dispose() }
           Expand-Archive -LiteralPath $zip -DestinationPath 'check'
-          $unpacked = 'check/CodexLink'
-          $expectedHashes = foreach ($name in 'CodexLink.exe','README.txt','LICENSE.txt') {
+          $unpacked = 'check/AILinkCheck'
+          $expectedHashes = foreach ($name in 'AILinkCheck.exe','README.txt','LICENSE.txt') {
             $hash = (Get-FileHash -LiteralPath "$unpacked/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $name"
           }
           if (Compare-Object $expectedHashes (Get-Content -LiteralPath "$unpacked/SHA256SUMS.txt") -CaseSensitive) {
             throw 'Extracted file checksums do not match'
           }
-          if ((Get-FileHash -LiteralPath "$unpacked/CodexLink.exe").Hash -ne (Get-FileHash -LiteralPath 'verified/codex-link.exe').Hash) {
+          if ((Get-FileHash -LiteralPath "$unpacked/AILinkCheck.exe").Hash -ne (Get-FileHash -LiteralPath 'verified/ai-link-check.exe').Hash) {
             throw 'Extracted executable differs from the verified build'
           }
 
@@ -184,12 +184,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $asset = "package/CodexLink-$tag-Windows-x64.zip"
+          $asset = "package/AILinkCheck-$tag-Windows-x64.zip"
           $notes = ((Get-Content -LiteralPath CHANGELOG.md -Encoding UTF8 -Raw) -split '(?m)^---\s*$', 2)[0].Trim()
           $options = @('--notes', $notes)
-          if ((Get-Content -LiteralPath CHANGELOG.md -First 1) -cne "# Codex Link $tag") {
-            $options = @('--notes', "Extract the ZIP and open CodexLink.exe. See README.txt for details.")
+          if ((Get-Content -LiteralPath CHANGELOG.md -First 1) -cne "# AI Link Check $tag") {
+            $options = @('--notes', "Extract the ZIP and open AILinkCheck.exe. See README.txt for details.")
           }
           if ($tag -match '-test\.\d+$') { $options += '--prerelease' }
-          gh release create "$tag" "$asset" package/SHA256SUMS.txt --verify-tag --draft --title "Codex Link $tag" @options
+          gh release create "$tag" "$asset" package/SHA256SUMS.txt --verify-tag --draft --title "AI Link Check $tag" @options
           if ($LASTEXITCODE -ne 0) { throw 'Could not create release draft' }

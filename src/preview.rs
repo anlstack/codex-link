@@ -128,13 +128,13 @@ fn preview_language() {
     .into_iter()
     .enumerate()
     {
-        v.history.push(Sample {
+        v.active_mut().history.push(Sample {
             when: now - Duration::from_secs((19 - i) as u64 * 30),
             result: Ok(200),
             ms,
         });
     }
-    v.ws = Some(Sample {
+    v.active_mut().ws = Some(Sample {
         when: now,
         result: Ok(101),
         ms: 153,
@@ -146,6 +146,32 @@ fn preview_language() {
     v.report.link.service = "运行中";
     v.report.gp.tunnel = "已连接";
     v.report.gp.protocol = "IPSec";
-    v.dialogue = Some((Outcome::Ok, Duration::from_millis(3920), now));
+    v.active_mut().dialogue = Some((Outcome::Ok, Duration::from_millis(3920), now));
+    v.appearance.geo = true;
+    let id = v.location.start(Instant::now(), true).unwrap();
+    v.location.finish(
+        id,
+        crate::geo::parse(br#"{"country_code":"SG","country":"Singapore"}"#),
+    );
     render(&v, true, "verification");
+    let mut batch = Comparison {
+        started: "16:32:08".into(),
+        ..Default::default()
+    };
+    for p in ALL {
+        batch.record(
+            p,
+            Sample {
+                when: Instant::now(),
+                ms: [326, 418, 6000][p.index()],
+                result: if p == Provider::Gemini {
+                    Err(12002)
+                } else {
+                    Ok(200)
+                },
+            },
+        );
+    }
+    v.comparison = Some(batch);
+    render(&v, true, "comparison");
 }

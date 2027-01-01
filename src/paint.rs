@@ -1,13 +1,17 @@
 use crate::i18n::{label as localized, tr, tr_format};
+#[cfg(test)]
+use crate::quality::Sample;
 use crate::{
     appearance::{Appearance, Style},
     dialog::Outcome,
     journal::Report,
-    quality::{elapsed_label, History, Level, Sample},
+    providers::{Comparison, Monitor, Provider, ALL},
+    quality::{elapsed_label, Level},
     taskbar,
     win::*,
 };
 use std::ptr::null_mut;
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
 pub const KEY: Color = 0x010203;
@@ -18,7 +22,18 @@ pub const VERIFY: i32 = 2;
 pub const CLOSE: i32 = 3;
 pub const LOG_DIR: i32 = 8;
 pub const LOG_TODAY: i32 = 9;
-pub const BUTTONS: [(i32, Rect); 4] = [
+pub const COMPARE: i32 = 100;
+pub const BACK: i32 = 101;
+pub const TARGET_MENU: i32 = 102;
+pub const TAB: i32 = 110;
+pub fn target(id: i32) -> Option<Provider> {
+    ALL.get(id.checked_sub(TAB)? as usize).copied()
+}
+fn tab_rect(i: usize) -> Rect {
+    Rect::xywh(20 + i as i32 * 110, 49, 108, 30)
+}
+
+pub const BUTTONS: [(i32, Rect); 5] = [
     (
         REFRESH,
         Rect {
@@ -55,25 +70,68 @@ pub const BUTTONS: [(i32, Rect); 4] = [
             b: 550,
         },
     ),
+    (
+        COMPARE,
+        Rect {
+            l: 197,
+            t: 10,
+            r: 308,
+            b: 44,
+        },
+    ),
 ];
+
+pub fn hit(p: Point, comparing: bool) -> i32 {
+    if !comparing {
+        for i in 0..ALL.len() {
+            if tab_rect(i).contains(p) {
+                return TAB + i as i32;
+            }
+        }
+    }
+    for (id, r) in BUTTONS {
+        if r.contains(p) {
+            return if comparing {
+                match id {
+                    REFRESH => COMPARE,
+                    VERIFY => BACK,
+                    CLOSE => CLOSE,
+                    _ => 0,
+                }
+            } else {
+                id
+            };
+        }
+    }
+    0
+}
 
 #[derive(Default)]
 pub struct View {
     pub edit: u8,
     pub report: Report,
-    pub history: History,
-    pub ws: Option<Sample>,
-    pub probing: bool,
-    pub ws_busy: bool,
-    pub dialogue: Option<(Outcome, Duration, Instant)>,
-    pub verifying: bool,
+    pub location: crate::geo::Lookup,
+    pub monitors: [Monitor; ALL.len()],
+    pub comparison: Option<Comparison>,
     pub dark: bool,
     pub appearance: Appearance,
     pub hover: i32,
 }
 impl View {
+    pub fn active(&self) -> &Monitor {
+        &self.monitors[self.appearance.provider.index()]
+    }
+    pub fn active_mut(&mut self) -> &mut Monitor {
+        &mut self.monitors[self.appearance.provider.index()]
+    }
+    fn widget_label(&self) -> &'static str {
+        self.appearance.provider.name()
+    }
+
     fn title(&self, quality: &'static str) -> &'static str {
-        if self.appearance.interval.period().is_none() && self.history.0.is_empty() && !self.probing
+        if self.appearance.interval.period().is_none()
+            && self.active().history.0.is_empty()
+            && !self.active().probing
         {
             "等待手动检测"
         } else {
@@ -94,20 +152,21 @@ impl View {
         }
     }
     pub fn latest(&self) -> String {
-        match self.history.0.back() {
+        match self.active().history.0.back() {
             Some(s) if s.success() => format!("{} ms", s.ms),
             Some(s) if s.result.is_ok() => s.display_reason(),
             _ => "—".into(),
         }
     }
     pub fn rate(&self) -> String {
-        self.history
+        self.active()
+            .history
             .summary()
             .rate
             .map_or_else(|| "—".into(), |v| format!("{v}%"))
     }
     fn widget_latency(&self) -> (String, &'static str) {
-        let Some(s) = self.history.0.back().filter(|s| s.success()) else {
+        let Some(s) = self.active().history.0.back().filter(|s| s.success()) else {
             return ("--".into(), "");
         };
         match s.ms {
@@ -117,28 +176,35 @@ impl View {
         }
     }
     pub fn dialogue_text(&self) -> String {
-        if self.verifying {
-            return tr("正在等待 Codex 回复…", "Waiting for Codex…").into();
+        if self.active().verifying {
+            return tr("正在等待回复…", "Waiting for reply…").into();
         }
-        self.dialogue.map_or_else(
+        self.active().dialogue.map_or_else(
             || tr("尚未验证", "Not verified").into(),
             |(status, _, _)| localized(status.label()).into(),
         )
     }
     pub fn tip(&self) -> String {
         let last = self
+            .active()
             .dialogue
             .map(|(_, _, t)| format!(" · {}", elapsed_label(t)))
             .unwrap_or_default();
-        tr_format!(
-            "Codex 网络 · {}\n最近 {}  ·  成功率 {}\n对话 · {}{}",
-            "Codex Link · {}\nLatest {}  ·  Success {}\nChat · {}{}",
-            localized(self.title(self.history.summary().title)),
+        let mut tip = tr_format!(
+            "{} 网络 · {}\n最近 {}  ·  成功率 {}\n对话 · {}{}",
+            "{} · {}\nLatest {}  ·  Success {}\nChat · {}{}",
+            self.widget_label(),
+            localized(self.title(self.active().history.summary().title)),
             self.latest(),
             self.rate(),
             self.dialogue_text(),
             last
-        )
+        );
+        if self.appearance.geo {
+            tip.push_str(tr("\n出口 · IP.SB  ", "\nExit · IP.SB  "));
+            tip.push_str(&self.location.detail());
+        }
+        tip
     }
 }
 const fn rgb(hex: u32) -> Color {
@@ -300,7 +366,7 @@ impl Canvas {
     }
     fn chart(&self, area: (i32, i32, i32, i32), view: &View, color: Color, mini: bool) {
         let (x, y, w, h) = area;
-        let data = &view.history.0;
+        let data = &view.active().history.0;
         let count = data.len();
         if !mini {
             for i in [0, 1, 2] {
@@ -336,16 +402,39 @@ impl Canvas {
     fn row(&self, w: i32, v: &View) {
         let h = taskbar::ROW;
         self.shape((0, 0, w, h), 6, self.bg, self.hair);
-        let q = v.history.summary();
+        let q = v.active().history.summary();
         let col = accent(q.level, self.dark);
         let (digits, unit) = v.widget_latency();
         let latency = format!("{digits}{unit}");
         self.shape((6, 8, 8, 8), -1, col, col);
         let start = if w == taskbar::FULL {
-            self.text((19, 0, 45, h), (13, 600, self.ink, 1), "Codex");
-            67
+            self.text((17, 0, 52, h), (13, 600, self.ink, 1), v.widget_label());
+            if v.appearance.geo {
+                self.text(
+                    (69, 0, 21, h),
+                    (11, 600, self.dim, 1),
+                    v.location.short(true),
+                );
+                90
+            } else {
+                70
+            }
         } else {
-            16
+            self.text(
+                (15, 0, 19, h),
+                (11, 600, self.ink, 1),
+                v.appearance.provider.short(),
+            );
+            if w != taskbar::MINI && v.appearance.geo {
+                self.text(
+                    (34, 0, 20, h),
+                    (11, 600, self.dim, 1),
+                    v.location.short(true),
+                );
+                54
+            } else {
+                34
+            }
         };
         if w == taskbar::MINI {
             self.text(
@@ -354,7 +443,7 @@ impl Canvas {
                 &latency,
             );
         } else {
-            let split = w - if w == taskbar::FULL { 63 } else { 49 };
+            let split = w - if w == taskbar::FULL { 58 } else { 35 };
             self.text(
                 (start, 0, split - start - 2, h),
                 (14, 700, self.ink, 1),
@@ -370,7 +459,7 @@ impl Canvas {
     }
 
     fn widget(&self, w: i32, v: &View) {
-        let q = v.history.summary();
+        let q = v.active().history.summary();
         let slim = w == taskbar::SLIM;
         let col = accent(q.level, self.dark);
         let status = match q.level {
@@ -429,11 +518,27 @@ impl Canvas {
                         &value,
                     );
                 }
-                let dot = split + (w - split - 50) / 2;
+                let dot = split + (w - split - 55) / 2;
                 self.shape((dot, 7, 8, 8), -1, col, col);
-                self.text((dot + 12, 0, 40, 21), (12, 600, self.ink, 0), "Codex");
-                let size = if slim { 15 } else { 17 };
-                self.text((split, 18, w - split, 22), (size, 700, status, 1), short);
+                self.text(
+                    (dot + 11, 0, w - dot - 13, 21),
+                    (12, 600, self.ink, 0),
+                    v.widget_label(),
+                );
+                if v.appearance.geo {
+                    let state = format!("{} {}", v.location.short(true), short);
+                    self.text(
+                        (split + 1, 19, w - split - 2, 21),
+                        (if slim { 11 } else { 13 }, 700, status, 1),
+                        &state,
+                    );
+                } else {
+                    self.text(
+                        (split, 18, w - split, 22),
+                        (if slim { 15 } else { 17 }, 700, status, 1),
+                        short,
+                    );
+                }
             }
             Style::Large => {
                 let split = if slim { 66 } else { 97 };
@@ -441,16 +546,29 @@ impl Canvas {
                 self.line((split, 6), (split, 36), 1, self.hair);
                 if slim {
                     self.shape((72, 7, 8, 8), -1, col, col);
-                    self.text((82, 0, 42, 21), (12, 700, status, 1), short);
-                    self.text((67, 19, 59, 22), (15, 700, self.ink, 1), &rate);
+                    self.text((82, 0, 44, 21), (12, 700, self.ink, 1), v.widget_label());
+                    if v.appearance.geo {
+                        self.text(
+                            (68, 19, 20, 22),
+                            (11, 600, self.dim, 1),
+                            v.location.short(true),
+                        );
+                        self.text((89, 19, 35, 22), (13, 700, self.ink, 2), &rate);
+                    } else {
+                        self.text((67, 19, 59, 22), (15, 700, self.ink, 1), &rate);
+                    }
                 } else {
                     self.shape((105, 7, 8, 8), -1, col, col);
-                    self.text((117, 0, 40, 21), (12, 600, self.ink, 0), "Codex");
-                    self.text((159, 0, 41, 21), (13, 700, status, 2), short);
+                    self.text((116, 0, 46, 21), (12, 600, self.ink, 0), v.widget_label());
+                    self.text((163, 0, 39, 21), (13, 700, status, 2), short);
                     self.text(
                         (106, 20, 42, 21),
                         (13, 500, self.dim, 0),
-                        tr("成功率", "Success"),
+                        if v.appearance.geo {
+                            v.location.short(true)
+                        } else {
+                            tr("成功率", "Success")
+                        },
                     );
                     self.text((150, 19, 50, 22), (16, 700, self.ink, 2), &rate);
                 }
@@ -458,24 +576,38 @@ impl Canvas {
             Style::Trend => {
                 if slim {
                     self.shape((5, 7, 7, 7), -1, col, col);
-                    self.text((15, 0, 34, 21), (11, 700, status, 0), short);
+                    self.text(
+                        (15, 0, 34, 21),
+                        (11, 700, self.ink, 0),
+                        v.appearance.provider.short(),
+                    );
                     self.text((50, 0, 39, 21), (11, 700, self.ink, 2), &latency);
                     self.text((94, 0, 29, 21), (11, 700, self.ink, 2), &rate);
                 } else {
                     self.shape((9, 7, 8, 8), -1, col, col);
-                    self.text((21, 0, 40, 21), (12, 600, self.ink, 0), "Codex");
-                    self.text((64, 0, 38, 21), (12, 700, status, 0), short);
+                    self.text((21, 0, 47, 21), (12, 600, self.ink, 0), v.widget_label());
+                    self.text((68, 0, 34, 21), (12, 700, status, 0), short);
                     self.text((103, 0, 53, 21), (14, 700, self.ink, 2), &latency);
                     self.text((162, 0, 38, 21), (14, 700, self.ink, 2), &rate);
                 }
-                if v.history.0.len() < 2 {
+                let start = if v.appearance.geo {
                     self.text(
-                        (5, 19, w - 10, 20),
+                        (5, 19, 20, 20),
+                        (11, 600, self.dim, 1),
+                        v.location.short(true),
+                    );
+                    30
+                } else {
+                    10
+                };
+                if v.active().history.0.len() < 2 {
+                    self.text(
+                        (start, 19, w - start - 10, 20),
                         (11, 400, self.dim, 1),
                         tr("采样中", "Waiting"),
                     );
                 } else {
-                    self.chart((10, 24, w - 20, 11), v, col, true);
+                    self.chart((start, 24, w - start - 10, 11), v, col, true);
                 }
             }
         }
@@ -516,7 +648,7 @@ impl Canvas {
         );
     }
     fn panel(&self, v: &View) {
-        let q = v.history.summary();
+        let q = v.active().history.summary();
         let col = accent(q.level, self.dark);
         self.shape((0, 0, WIDTH, HEIGHT), 14, self.bg, self.hair);
         let blue = rgb(if self.dark { 0x8ABFFF } else { 0x0964C4 });
@@ -526,42 +658,69 @@ impl Canvas {
         self.line((34, 33), (38, 24), 2, blue);
         self.line((38, 24), (44, 24), 2, blue);
         self.text(
-            (52, 10, 244, 34),
+            (52, 10, 142, 34),
             (15, 600, self.ink, 0),
-            tr("Codex 连接助手", "Codex Link"),
+            tr("AI 连接助手", "AI Link Check"),
         );
         if v.hover == CLOSE {
             self.shape((316, 12, 34, 30), 6, self.pale, self.pale);
         }
         self.text((312, 9, 42, 36), (21, 400, self.dim, 1), "×");
-        self.line((20, 53), (348, 53), 1, self.hair);
-        self.shape((21, 73, 14, 14), -1, col, col);
+        if let Some(batch) = &v.comparison {
+            self.comparison(v, batch, blue);
+            return;
+        }
+        if v.hover == COMPARE {
+            self.shape((197, 10, 111, 34), 6, self.pale, self.pale);
+        }
         self.text(
-            (44, 60, 158, 39),
+            (197, 10, 111, 34),
+            (13, 600, blue, 1),
+            tr("全平台检测  ›", "Check all  ›"),
+        );
+        self.shape((18, 47, 332, 34), 8, self.pale, self.pale);
+        for target in ALL {
+            let i = target.index();
+            let r = tab_rect(i);
+            let selected = target == v.appearance.provider;
+            let area = (r.l, r.t, r.w(), r.h());
+            if selected || v.hover == TAB + i as i32 {
+                self.shape(area, 6, self.bg, if selected { self.hair } else { self.bg });
+            }
+            self.text(
+                area,
+                (13, 600, if selected { blue } else { self.dim }, 1),
+                target.name(),
+            );
+        }
+        self.shape((21, 98, 14, 14), -1, col, col);
+        self.text(
+            (44, 85, 158, 39),
             (22, 700, self.ink, 0),
             localized(v.title(q.title)),
         );
-        let recent = if v.probing {
+        let recent = if v.active().probing {
             tr("正在检测…", "Checking…").into()
         } else {
-            v.history
+            v.active()
+                .history
                 .0
                 .back()
                 .map(|s| elapsed_label(s.when))
                 .unwrap_or_default()
         };
-        self.text((202, 66, 146, 28), (12, 400, self.dim, 2), &recent);
+        self.text((202, 91, 146, 28), (12, 400, self.dim, 2), &recent);
         self.text(
-            (20, 100, 328, 21),
+            (20, 122, 328, 21),
             (12, 400, self.dim, 0),
             &tr_format!(
                 "近 10 分钟 · {} 次检测 · 连续失败 {} 次",
                 "Last 10 min · Checks {} · Failures in a row {}",
-                v.history.0.len(),
+                v.active().history.0.len(),
                 q.failed
             ),
         );
-        self.chart((23, 135, 322, 53), v, col, false);
+        self.chart((23, 151, 322, 38), v, col, false);
         let ms = |m: Option<u32>| m.map_or_else(|| "—".into(), |n| format!("{n} ms"));
         for (i, (name, s)) in [
             (tr("响应中位数", "Median latency"), ms(q.median)),
@@ -579,31 +738,52 @@ impl Canvas {
             self.text((x, 221, 112, 28), (17, 600, self.ink, 1), s);
         }
         self.line((20, 259), (348, 259), 1, self.hair);
-        let http = v.history.0.back().map_or_else(
+        let http = v.active().history.0.back().map_or_else(
             || tr("等待检测", "Pending").into(),
             |s| format!("{} · {} ms", s.display_reason(), s.ms),
         );
-        let ws = if v.ws_busy {
+        let ws = if v.active().ws_busy {
             tr("检测中…", "Checking…").into()
         } else {
-            v.ws.map(|s| {
-                if s.result == Ok(101) {
-                    tr("握手成功", "Handshake OK").to_string()
-                } else {
-                    tr_format!("未确认 · {}", "Unverified · {}", s.display_reason())
-                }
-            })
-            .unwrap_or_else(|| tr("待检测", "Pending").into())
+            v.active()
+                .ws
+                .map(|s| {
+                    if s.result == Ok(101) {
+                        tr("握手成功", "Handshake OK").to_string()
+                    } else {
+                        tr_format!("未确认 · {}", "Unverified · {}", s.display_reason())
+                    }
+                })
+                .unwrap_or_else(|| tr("待检测", "Pending").into())
         };
         let (key, value) = v.network_row();
-        for (y, key, value) in [
-            (267, tr("接入网络", "Network"), v.report.network()),
-            (292, key, value),
-            (317, "ChatGPT HTTPS", http),
-            (342, tr("匿名 WebSocket", "Guest WebSocket"), ws),
-        ] {
-            self.text((20, y, 117, 24), (13, 400, self.dim, 0), key);
-            self.text((138, y, 210, 24), (13, 500, self.ink, 2), &value);
+        let (mut y, step) = if v.appearance.geo {
+            (262, 22)
+        } else {
+            (267, 25)
+        };
+        let exit = v
+            .appearance
+            .geo
+            .then(|| (tr("出口位置 · IP.SB", "Exit · IP.SB"), v.location.detail()));
+        let rows = [
+            (tr("接入网络", "Network"), v.report.network()),
+            (key, value),
+        ];
+        for (key, value) in rows.into_iter().chain(exit).chain([
+            (v.appearance.provider.host(), http),
+            if v.appearance.provider == Provider::Codex {
+                (tr("匿名 WebSocket", "Guest WebSocket"), ws)
+            } else {
+                (
+                    tr("验证客户端", "Chat client"),
+                    v.appearance.provider.client().into(),
+                )
+            },
+        ]) {
+            self.text((20, y, 137, step.min(24)), (13, 400, self.dim, 0), key);
+            self.text((158, y, 190, step.min(24)), (13, 500, self.ink, 2), &value);
+            y += step;
         }
         self.shape((17, 374, 334, 57), 7, self.pale, self.pale);
         self.text(
@@ -611,20 +791,20 @@ impl Canvas {
             (13, 600, self.ink, 0),
             tr("对话验证", "Chat check"),
         );
-        let hue = match v.dialogue {
-            _ if v.verifying => blue,
+        let hue = match v.active().dialogue {
+            _ if v.active().verifying => blue,
             Some((Outcome::Ok, _, _)) => accent(Level::Good, self.dark),
             Some(_) => accent(Level::Poor, self.dark),
             None => self.dim,
         };
         self.text((116, 378, 224, 24), (13, 600, hue, 2), &v.dialogue_text());
-        let note = if v.verifying {
+        let note = if v.active().verifying {
             tr(
-                "临时只读会话 · 最多等待约 90 秒",
-                "Read-only session · Up to 90 seconds",
+                "独立目录 · 最多等待约 90 秒",
+                "Separate folder · Up to 90 seconds",
             )
             .into()
-        } else if let Some((_, d, t)) = v.dialogue {
+        } else if let Some((_, d, t)) = v.active().dialogue {
             tr_format!(
                 "{} · 用时 {:.1} 秒",
                 "{} · Took {:.1} s",
@@ -642,9 +822,9 @@ impl Canvas {
         for (id, r) in &BUTTONS[..2] {
             let primary = *id == VERIFY;
             let busy = if primary {
-                v.verifying
+                v.active().verifying
             } else {
-                v.probing || v.ws_busy
+                v.active().probing || v.active().ws_busy
             };
             let hover = *id == v.hover;
             let fill = match (primary, hover, busy) {
@@ -679,8 +859,8 @@ impl Canvas {
             (10, 482, 348, 26),
             (12, 400, self.dim, 1),
             tr(
-                "仅手动验证对话会使用 Codex 额度",
-                "Only manual chat checks use Codex quota",
+                "仅手动验证对话会使用对应平台额度",
+                "Only manual chat checks use your quota",
             ),
         );
         self.line((20, 510), (348, 510), 1, self.hair);
@@ -708,6 +888,118 @@ impl Canvas {
             (225, 515, 120, 35),
             (13, 500, blue, 2),
             tr("打开日志目录  ›", "Open log folder  ›"),
+        );
+    }
+    fn comparison(&self, v: &View, batch: &Comparison, blue: Color) {
+        self.line((20, 53), (348, 53), 1, self.hair);
+        self.text(
+            (20, 65, 204, 34),
+            (20, 700, self.ink, 0),
+            tr("全平台检测", "All platforms"),
+        );
+        let count = batch.reachable();
+        self.text(
+            (220, 65, 128, 34),
+            (14, 600, blue, 2),
+            &tr_format!("{count} / 3 可达", "{count} / 3 reachable"),
+        );
+        let network = v.report.network();
+        self.text((20, 103, 328, 22), (13, 400, self.dim, 0), &network);
+        if v.appearance.geo {
+            self.text(
+                (20, 126, 328, 22),
+                (13, 400, self.dim, 0),
+                &format!("IP.SB · {}", v.location.detail()),
+            );
+        }
+        for p in ALL {
+            let y = 161 + p.index() as i32 * 73;
+            let row = batch.rows[p.index()];
+            let (state, color, latency, detail) = match row {
+                None => (
+                    tr("检测中…", "Checking…"),
+                    blue,
+                    String::new(),
+                    p.host().to_owned(),
+                ),
+                Some(s) => {
+                    let ok = s.success();
+                    let color = accent(
+                        if ok {
+                            Level::Good
+                        } else if s.result.is_err() {
+                            Level::Down
+                        } else {
+                            Level::Poor
+                        },
+                        self.dark,
+                    );
+                    let latency = if ok {
+                        format!("{} ms", s.ms)
+                    } else {
+                        "—".into()
+                    };
+                    (
+                        localized(s.site_status()),
+                        color,
+                        latency,
+                        format!("{} · {}", p.host(), s.display_reason()),
+                    )
+                }
+            };
+            self.shape((18, y, 332, 65), 8, self.pale, self.pale);
+            self.shape((30, y + 17, 9, 9), -1, color, color);
+            self.text((48, y + 6, 94, 30), (15, 600, self.ink, 0), p.name());
+            self.text((144, y + 6, 92, 30), (14, 600, self.ink, 2), &latency);
+            self.text((240, y + 6, 98, 30), (13, 600, color, 2), state);
+            self.text((48, y + 34, 290, 23), (12, 400, self.dim, 0), &detail);
+        }
+        let last = batch.rows.iter().flatten().map(|s| s.when).max();
+        let status = if batch.pending() {
+            tr("正在检测…", "Checking…").into()
+        } else {
+            last.map(elapsed_label).unwrap_or_default()
+        };
+        self.text(
+            (20, 387, 328, 32),
+            (13, 500, self.dim, 1),
+            &tr_format!("{} 开始 · {}", "Started {} · {}", batch.started, status),
+        );
+        for (i, id) in [COMPARE, BACK].into_iter().enumerate() {
+            let r = BUTTONS[i].1;
+            let area = (r.l, r.t, r.w(), r.h());
+            let busy = id == COMPARE && batch.pending();
+            let label = if busy {
+                tr("检测中…", "Checking…")
+            } else if id == COMPARE {
+                tr("重新检测全部", "Check all again")
+            } else {
+                tr("返回详情", "Back to details")
+            };
+            let fill = if v.hover == id || busy {
+                self.pale
+            } else {
+                self.bg
+            };
+            self.shape(area, 7, fill, self.hair);
+            self.text(
+                area,
+                (14, 600, if busy { self.dim } else { blue }, 1),
+                label,
+            );
+        }
+        self.text(
+            (16, 486, 336, 26),
+            (12, 400, self.dim, 1),
+            tr(
+                "仅检测公开网站，不发送对话",
+                "Public sites only. No chat requests.",
+            ),
+        );
+        self.text(
+            (16, 512, 336, 26),
+            (12, 400, self.dim, 1),
+            &tr_format!("常驻监测 · {}", "Monitoring · {}", v.widget_label()),
         );
     }
 }
@@ -787,12 +1079,28 @@ mod tests {
     }
 
     #[test]
+    fn tabs_and_comparison_never_launch_a_dialogue() {
+        for p in ALL {
+            let r = tab_rect(p.index());
+            let point = Point {
+                x: r.l + 2,
+                y: r.t + 2,
+            };
+            assert_eq!(target(hit(point, false)), Some(p));
+            assert_eq!(hit(point, true), 0);
+        }
+        let point = Point { x: 220, y: 455 };
+        assert_eq!(hit(point, false), VERIFY);
+        assert_eq!(hit(point, true), BACK);
+        assert_eq!(hit(Point { x: 40, y: 455 }, true), COMPARE);
+    }
+    #[test]
     fn translated_status_does_not_change_log_values() {
         use crate::i18n::Language;
         Language::English.apply();
         let mut v = View::default();
         let failed = sample(10, Err(12002));
-        v.history.push(failed);
+        v.active_mut().history.push(failed);
         v.report.link.medium = "有线";
         v.report.gp.tunnel = "已连接";
         v.report.ready = true;
@@ -822,12 +1130,12 @@ mod tests {
     fn failures_do_not_keep_a_stale_latency() {
         let mut v = View::default();
         assert_eq!(v.widget_latency(), ("--".into(), ""));
-        v.history.push(sample(326, Ok(200)));
+        v.active_mut().history.push(sample(326, Ok(200)));
         assert_eq!(v.widget_latency(), ("326".into(), "ms"));
-        v.history.push(sample(10400, Ok(200)));
+        v.active_mut().history.push(sample(10400, Ok(200)));
         assert_eq!(v.widget_latency(), ("10.4".into(), "s"));
         for error in [Ok(403), Err(12002)] {
-            v.history.push(sample(6500, error));
+            v.active_mut().history.push(sample(6500, error));
             assert_eq!(v.widget_latency(), ("--".into(), ""));
         }
     }
@@ -880,18 +1188,38 @@ mod tests {
                         assert_ne!(c.dark, v.dark);
                         assert_eq!(panel.dark, c.dark);
                         for width in [taskbar::FULL, taskbar::SLIM] {
-                            v.history.0.clear();
+                            v.active_mut().history.0.clear();
+                            v.appearance.geo = false;
                             c.widget(width, &v);
                             c.row(width, &v);
                             c.row(taskbar::MINI, &v);
+                            v.appearance.geo = true;
+                            v.location = Default::default();
+                            let id = v.location.start(Instant::now(), true).unwrap();
+                            v.location.finish(
+                                id,
+                                crate::geo::parse(
+                                    br#"{"country_code":"SG","country":"Singapore"}"#,
+                                ),
+                            );
+                            assert!(v.tip().contains("IP.SB"));
+                            for target in ALL {
+                                v.appearance.provider = target;
+                                assert!(v.tip().contains(target.name()));
+                                c.widget(width, &v);
+                                c.row(width, &v);
+                                c.row(taskbar::MINI, &v);
+                            }
+                            v.appearance.provider = Provider::Codex;
+                            c.widget(width, &v);
                             for ms in [1, 25, 326, 9999, 12345, 99999] {
-                                v.history.push(sample(ms, Ok(200)));
+                                v.active_mut().history.push(sample(ms, Ok(200)));
                                 c.widget(width, &v);
                                 c.row(width, &v);
                                 c.row(taskbar::MINI, &v);
                             }
                             for result in [Ok(403), Err(12002), Err(12002), Err(12002)] {
-                                v.history.push(sample(6500, result));
+                                v.active_mut().history.push(sample(6500, result));
                                 c.widget(width, &v);
                                 c.row(width, &v);
                                 c.row(taskbar::MINI, &v);

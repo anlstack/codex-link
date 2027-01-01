@@ -26,6 +26,15 @@ impl Sample {
         matches!(self.result, Ok(200..=299))
     }
 
+    pub fn site_status(self) -> &'static str {
+        match self.result {
+            Ok(200..=299) => "可达",
+            Ok(401 | 403 | 407 | 429 | 451) => "访问受限",
+            Ok(500..=599) => "服务异常",
+            Ok(_) => "待确认",
+            Err(_) => "连接异常",
+        }
+    }
     pub fn display_reason(self) -> String {
         self.describe(true)
     }
@@ -119,7 +128,7 @@ impl History {
             None => (Waiting, "检测中"),
             Some(Err(_)) if offline >= 3 => (Down, "连接中断"),
             Some(Err(_)) => (Poor, "连接异常"),
-            Some(Ok(401 | 403 | 407 | 429)) => (Poor, "访问受限"),
+            Some(Ok(401 | 403 | 407 | 429 | 451)) => (Poor, "访问受限"),
             Some(Ok(500..=599)) => (Poor, "服务异常"),
             Some(Ok(200..=299)) if n < 3 => (Waiting, "可达"),
             Some(Ok(200..=299)) if r < 90 || j > 300 || m > 1200 => (Poor, "不稳定"),
@@ -180,7 +189,7 @@ mod tests {
     #[test]
     fn http_errors_are_not_a_disconnection() {
         let mut h = History::default();
-        for code in [403, 429, 403] {
+        for code in [403, 429, 451] {
             h.push(sample(42, Ok(code)));
         }
         assert_eq!(h.summary().title, "访问受限");

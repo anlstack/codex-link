@@ -47,17 +47,17 @@ if ($manifest -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+(?:-test\.\d+)?)"\s*$
     throw 'Expected a stable version or a numbered test version.'
 }
 $tag = "v$($Matches[1])"
-$app = 'CodexLink'
+$app = 'AILinkCheck'
 $preview = $PSCmdlet.ParameterSetName -eq 'TestPackage'
 $portable = $PSCmdlet.ParameterSetName -eq 'Portable'
-if ($portable -and (-not $PortableRelease -or $tag -cne 'v0.7.1' -or $source.Name -ine 'codex-link.exe')) {
-    throw 'The portable exception is limited to the v0.7.1 Cargo build.'
+if ($portable -and (-not $PortableRelease -or $tag -cne 'v1.0.0' -or $source.Name -ine 'ai-link-check.exe')) {
+    throw 'The portable exception is limited to the v1.0.0 Cargo build.'
 }
 if ($preview) {
     if (-not $TestPackage -or $env:GITHUB_ACTIONS -eq 'true' -or $tag -notmatch '-test\.\d+$') {
         throw 'TestPackage is only available for local -test.N builds.'
     }
-    if ($source.Name -ine 'codex-link.exe' -or (Get-AuthenticodeSignature -LiteralPath $source.FullName).Status -ne 'NotSigned') {
+    if ($source.Name -ine 'ai-link-check.exe' -or (Get-AuthenticodeSignature -LiteralPath $source.FullName).Status -ne 'NotSigned') {
         throw 'Use the unsigned local Cargo build for a test package.'
     }
     $asset = "$app-$tag-unsigned-Windows-x64.zip"

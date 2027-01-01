@@ -1,20 +1,31 @@
-# Codex Link
+# AI Link Check
 
 简体中文 · [English](README_EN.md)
 
-在 Windows 任务栏查看 ChatGPT 站点的连接情况。遇到 Codex 久未回复时，可以先检查网络，再决定是否发起一次真实对话验证。此工具由社区独立开发，与 OpenAI 无隶属关系。
+在 Windows 任务栏监测 Codex、Claude 或 Gemini 的站点延迟和连接质量。可以随时比较三个网站，或手动验证当前平台能否回复。由社区独立开发，与各平台无隶属关系。
 
-**[下载 Windows x64 版](https://github.com/anlstack/codex-link/releases/latest)**　·　[更新日志](CHANGELOG.md)　·　[MIT](LICENSE)
+原名 **Codex Link**，升级后沿用原设置与日志目录。
 
-> **v0.7.1 免安装版**　[CodexLink-v0.7.1-Windows-x64.zip](https://github.com/anlstack/codex-link/releases/download/v0.7.1/CodexLink-v0.7.1-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/anlstack/codex-link/releases/download/v0.7.1/SHA256SUMS.txt)
+**[下载 Windows x64 版](https://github.com/anlstack/ai-link-check/releases/latest)**　·　[更新日志](CHANGELOG.md)　·　[MIT](LICENSE)
+
+> **v1.0.0 免安装版**　[AILinkCheck-v1.0.0-Windows-x64.zip](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/AILinkCheck-v1.0.0-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/SHA256SUMS.txt)
+
+## 选择检测目标
+
+- 单击详情页顶部的 **Codex / Claude / Gemini**，或右键选择 **检测目标**。首次默认 Codex，之后记住上次选择。自动模式切换后立即探测，手动模式等待操作。
+- **全平台检测** 并行请求三个公开站点一次，复用正在执行的检测，显示本轮结果。常驻选择和定时频率保持不变。各平台独立统计最近十分钟的 HTTPS 样本，包含对比时的测量。
+- 启用位置后，常规悬窗同时展示平台与地区。紧凑时用 CX、CL、GM 代表三个平台，最窄模式优先显示平台和延迟。
+- 仅 2xx 计作站点成功。认证要求、访问限制或限流会单独显示，重定向等结果显示待确认。
 
 <p align="center">
-  <img src="assets/taskbar.png" width="208" alt="Codex Link 任务栏小窗">
+  <img src="assets/taskbar.png" width="208" alt="AI Link Check 任务栏小窗">
 </p>
 <p align="center">
   <img src="assets/overview.png" width="47%" alt="详情面板">
   <img src="assets/verification.png" width="47%" alt="开启可选 VPN 状态及模拟对话验证">
 </p>
+
+<p align="center"><img src="assets/comparison.png" width="47%" alt="一次性对比三站"></p>
 
 截图使用程序自身的绘图代码和模拟数据。[查看英文界面](README_EN.md)
 
@@ -24,7 +35,7 @@
 
 ## 登录 Windows 时启动
 
-将整个文件夹放在固定位置后，右键小窗或托盘图标，勾选 **开机自启动**。默认关闭。勾选后，当前 Windows 用户登录时会启动这个路径下的程序。再次点击即可关闭。若保留默认检测频率，登录后会自动检测 ChatGPT 公网站点。
+将整个文件夹放在固定位置后，右键小窗或托盘图标，勾选 **开机自启动**。默认关闭。勾选后，当前 Windows 用户登录时会启动这个路径下的程序。再次点击即可关闭。若保留默认检测频率，登录后会自动检测上次选择的平台。
 
 移动或删除程序前，请在旧版中取消勾选。如果已将文件夹移到别处，运行新位置的程序，选择 **开机自启动（改用当前路径）** 即可更新路径。两款工具分别设置。
 
@@ -41,7 +52,7 @@
 - 在 **任务栏位置 → 布局优先级** 中选择保持当前位置、保持完整外观或节省任务栏空间。固定尺寸放不下时会暂时只显示托盘图标。可从托盘切回自动尺寸。
 - 自动避让会保留你上次确认的位置，空位恢复时会尝试回到原处。关闭自动避让后，如果指定的自由位置被占用，小窗会暂时隐藏。**恢复默认布局** 可重置尺寸、位置、锁定和磁吸等设置。
 
-SystemPulse v0.8.1 与 Codex Link v0.7.1 可以各自运行。两者同时运行并使用默认布局时，优先把 Codex Link 放在左侧、SystemPulse 放在右侧，空位不足时会尝试分开放置或缩小。两个程序分别保存设置。
+SystemPulse 与 AI Link Check 可以各自运行。两者同时运行并使用默认布局时，优先把 AI Link Check 放在左侧、SystemPulse 放在右侧，空位不足时会尝试分开放置或缩小。两个程序分别保存设置。
 
 ## 开始菜单与搜索
 
@@ -51,14 +62,14 @@ SystemPulse v0.8.1 与 Codex Link v0.7.1 可以各自运行。两者同时运行
 
 右键单击通知区域的图标，选择 **任务栏显示诊断…** 查看显示状态、主屏任务栏尺寸、缩放比例及可用空间。选择「是」或直接点击 **自动适配任务栏**，即可开启显示、重置位置并重新检测。诊断信息仅在本机显示。
 
-- 小窗适配主屏横向任务栏。按 100% 缩放计算，高度 36–41 像素时缩放双行布局，24–35 像素时切换为单行。空间较窄时也会自动简化，最小尺寸为 76 × 24 像素。最窄时仅显示状态点和延迟。
+- 小窗适配主屏横向任务栏。按 100% 缩放计算，高度 36–41 像素时缩放双行布局，24–35 像素时切换为单行。空间较窄时也会自动简化，最小尺寸为 76 × 24 像素。最窄时显示状态点、平台缩写和延迟。
 - 无法读取按钮布局时，程序会检查系统窗口和空白区域。若无法确认安全空位，将只保留托盘图标。可尝试收起搜索框、减少固定图标，或暂时关闭第三方任务栏工具后重新适配。
 
 ## 快速开始
 
-1. 在发布页 **Assets** 找到 `CodexLink-v<版本号>-Windows-x64.zip` 和同一版本的 `SHA256SUMS.txt`。GitHub 自动生成的 **Source code** 压缩包只含源码。较早的版本提供单独的 EXE，可直接核对该文件。
+1. 在发布页 **Assets** 找到 `AILinkCheck-v<版本号>-Windows-x64.zip` 和同一版本的 `SHA256SUMS.txt`。GitHub 自动生成的 **Source code** 压缩包只含源码。较早的版本提供单独的 EXE，可直接核对该文件。
 2. 在下载目录打开 PowerShell，运行下方命令，输入下载的 ZIP 或旧版 EXE 的文件名。将结果与发布页校验文件中对应的 SHA-256 比对。若不一致，请勿运行。
-3. 对 ZIP 选择 **全部解压**。先通过托盘菜单退出旧版，再打开解压后的 `CodexLink` 文件夹，双击 `CodexLink.exe`。无需安装。若小窗未显示，可从通知区域的托盘图标打开。
+3. 对 ZIP 选择 **全部解压**。先通过托盘菜单退出旧版，再打开解压后的 `AILinkCheck` 文件夹，双击 `AILinkCheck.exe`。无需安装。若小窗未显示，可从通知区域的托盘图标打开。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '下载的文件名')
@@ -68,28 +79,40 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '下载的文件名')
 
 ## 哪些操作会联网
 
-**启动后默认自动探测。** 不需要 Codex 账号即可查看普通网络状态。只有点击「验证对话」才会尝试使用本机 Codex 登录发起真实请求，可能消耗额度。
+**启动后默认自动探测。** 无需账号即可检测站点。只有点击「验证对话」才会尝试使用当前平台的本机客户端发起请求，可能消耗额度。
 
 | 操作 | 行为 | 如何理解结果 |
 | --- | --- | --- |
-| 自动探测 | 默认每 30 秒向 `https://chatgpt.com/robots.txt` 发送一次 HTTPS GET，约每 10 分钟在站点根路径尝试匿名 WebSocket 升级 | 最近 10 分钟的延迟、波动和成功率只代表采样时的站点可达性 |
-| 重新检测或双击小窗 | 立即尝试上述两种探测，短时间重复点击会合并 | WebSocket 只有收到 HTTP 101 才显示握手成功。显示「未确认」也可能是该路径不支持升级 |
-| 验证对话 | 先检查本机 CLI 登录状态，再在空临时目录中请求只回复 `OK` 的临时只读会话 | 成功表示这一次 CLI 请求获得了预期回复，不能保证其他会话或模型的状态 |
+| 自动探测 | 默认每 30 秒请求所选平台的 `/robots.txt`，目标为 `chatgpt.com`、`claude.ai` 或 `gemini.google.com`。仅 Codex 另约每 10 分钟尝试匿名 WebSocket 升级 | 指标仅代表公开站点的响应情况 |
+| 重新检测或双击小窗 | 立即检测当前平台，短时间重复点击会合并 | WebSocket 只有收到 HTTP 101 才显示握手成功。显示「未确认」也可能是该路径不支持升级 |
+| 验证对话 | 从空临时目录运行所选 CLI，请求只回复 `OK` | 成功表示这一次 CLI 请求获得了预期回复，不能保证其他会话或模型的状态 |
 
 右键小窗或托盘图标，打开 **自动检测频率**，可选 30 秒、1 分钟、5 分钟或「仅手动检测」。切换到手动后不再启动定时探测，已开始的请求仍可能完成。本机网卡监测继续运行。若要在首次运行前禁用自动探测，可以提前在下方设置文件中单独写一行 `interval=manual`，保留已有的其他设置。
 
+## 网络出口位置
+
+右键小窗或托盘图标，勾选 **显示网络出口位置（IP.SB）**。默认关闭。小窗显示国家或地区的简称或两位代码，详情和托盘提示会在有数据时显示城市。使用手机共享网络时也能查询，无需启用 GlobalProtect 日志读取。
+
+开启后，程序通过系统代理设置访问 [IP.SB 的 GeoIP 接口](https://ip.sb/api/)。该服务会看到请求的出口 IP。公网 IP 和城市不会写入设置或 CSV。仅额外勾选「日志记录出口地区代码」后，平台事件才会在可用时附带两位地区代码。关闭位置功能也会取消地区记录。位置由 IP 数据库估算，分流或代理可能使不同平台使用其他出口。
+
+自动模式下，开启或启动时查询一次，网络稳定时每 5 分钟刷新。检测到换网或连接恢复后等待约 4 秒再查。**仅手动检测** 模式下，点击 **重新检测**、**全平台检测** 或双击小窗才会查询。关闭功能后停止新查询并丢弃在途结果。位置查询失败不影响各站的延迟和成功率。
+
 ## 对话验证的条件
 
-程序依次查找当前用户目录下的 `.vscode`、`.vscode-insiders` 和 `.cursor`，使用 `extensions/openai.chatgpt-*/bin/windows-x86_64/codex.exe`。需要该 CLI 能识别 ChatGPT 登录状态，并支持当前验证参数。仅安装独立命令行版本、使用不同扩展目录或其他登录方式时，此项可能不可用。
+- **Codex** 依次查找当前用户目录下的 `.vscode`、`.vscode-insiders` 和 `.cursor`，使用 `extensions/openai.chatgpt-*/bin/windows-x86_64/codex.exe`。需要该 CLI 能识别 ChatGPT 登录状态，并支持当前验证参数。仅安装独立命令行版本、使用不同扩展目录或其他登录方式时，此项可能不可用。
+
+- **Claude** 优先使用上述编辑器目录中 `anthropic.claude-code-*/resources/native-binary/claude.exe`，其次查找用户目录下的 `.local/bin/claude.exe`。要求支持禁用工具及安全模式。
+- **Gemini** 支持 Program Files 中的 Node.js 和安装在当前用户 npm 或 Node.js 默认目录的 `@google/gemini-cli`。使用非交互式计划模式。没有识别到受支持安装时显示未配置。
+- 请先在对应客户端完成登录。客户端按其配置访问服务，可能使用自定义代理或保留自己的历史。程序不会读取浏览器登录信息，也不会在 CSV 中保存提示或回复。
 
 普通探测不调用模型。测试源码时请单独指定需要运行的测试。**不要直接运行全部忽略的测试**，其中包含真实联网和消耗额度的对话测试。
 
 ## 本地数据与退出
 
 - **读取 GlobalProtect 状态与日志** 默认关闭。手动开启后，工具会检查 PanGPS 服务，在可用时读取 `PanGPS.log`，提取已知隧道事件和时间。没有安装服务时，面板显示检测频率。请仅在获准访问这些信息的设备上启用。
-- 设置保存在 `%LOCALAPPDATA%\CodexLink\appearance.ini`。默认按日写入 `%LOCALAPPDATA%\CodexLink\logs`，包括时间、网络类型、信号、响应码、延迟和验证结果类别。启用 VPN 选项后还可能包含隧道状态。程序自己的 CSV 不保存完整对话或原始 VPN 日志行。
+- 设置保存在 `%LOCALAPPDATA%\CodexLink\appearance.ini`。默认按日写入 `%LOCALAPPDATA%\CodexLink\logs`，新版使用 `YYYY-MM-DD-ai.csv`，与旧版日期文件分开。字段包括平台、时间、网络类型、信号、响应码、延迟和验证结果类别。启用 VPN 选项后还可能包含隧道状态。程序自己的 CSV 不保存完整对话或原始 VPN 日志行。
 - 右键取消勾选 **写入本地日志** 即可暂停新 CSV 写入。这项开关独立于自动探测和 VPN 读取。分享前请检查日志内容。
-- 按住 Ctrl 拖动小窗可调整位置，右键可更换小窗外观或选择「退出 Codex Link」。
+- 按住 Ctrl 拖动小窗可调整位置，右键可更换小窗外观或选择「退出 AI Link Check」。
 
 ## 日志保留
 
@@ -107,7 +130,7 @@ cargo test --locked --offline
 cargo build --release --locked --offline
 ```
 
-生成文件位于 `target\release\codex-link.exe`。以下两项按需单独执行。第一项测量运行后台采样线程的测试进程，持续 20 秒，不含界面、日志写入和 HTTP 探测。第二项重新生成 `assets/` 下的示例截图。
+生成文件位于 `target\release\ai-link-check.exe`。以下两项按需单独执行。第一项测量运行后台采样线程的测试进程，持续 20 秒，不含界面、日志写入和 HTTP 探测。第二项重新生成 `assets/` 下的示例截图。
 
 ```powershell
 cargo test --release --locked --offline local_worker_profile -- --ignored --nocapture
@@ -122,7 +145,7 @@ cargo test --locked --offline preview_png -- --ignored
 
 ```powershell
 .\scripts\check-privacy.ps1
-.\scripts\check-privacy.ps1 -CheckCommit -Binary .\target\release\codex-link.exe
+.\scripts\check-privacy.ps1 -CheckCommit -Binary .\target\release\ai-link-check.exe
 ```
 
 标签构建会检查已跟踪的文件、提交信息与待发布程序，命中常见日志文件、个人目录、非隐私邮箱、凭据或会话特征时停止。该检查无法阻止已经推送的源码公开，也不能识别图片中的文字。请在推送前检查暂存内容和截图。

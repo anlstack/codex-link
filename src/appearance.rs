@@ -51,6 +51,9 @@ pub struct Appearance {
     pub language: Language,
     pub interval: Interval,
     pub vpn: bool,
+    pub geo: bool,
+    pub log_region: bool,
+    pub provider: crate::providers::Provider,
     pub pause_logs: bool,
     pub retention: crate::retention::Retention,
     pub style: Style,
@@ -102,6 +105,11 @@ impl Appearance {
                 ("interval", "300") => settings.interval = Interval::Slow,
                 ("interval", "manual") => settings.interval = Interval::Manual,
                 ("vpn", v) => settings.vpn = v == "true",
+                ("geo", v) => settings.geo = v == "true",
+                ("log_region", v) => settings.log_region = v == "true",
+                ("provider", v) => {
+                    settings.provider = crate::providers::Provider::parse(v).unwrap_or_default()
+                }
                 ("retention_days", v) => settings.retention = crate::retention::Retention::parse(v),
                 ("logging", v) => settings.pause_logs = v == "false",
                 _ => {}
@@ -126,8 +134,8 @@ impl Appearance {
             .period()
             .map_or_else(|| "manual".to_string(), |d| d.as_secs().to_string());
         format!(
-            "language={}\r\nstyle={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\nlogging={}\r\nretention_days={}\r\noverlay={}\r\n{}",
-            self.language.code(), self.vpn, !self.pause_logs,self.retention.days(),!self.hidden,self.placement.encode()
+            "language={}\r\nstyle={style}\r\ntheme={theme}\r\ninterval={interval}\r\nvpn={}\r\ngeo={}\r\nprovider={}\r\nlog_region={}\r\nlogging={}\r\nretention_days={}\r\noverlay={}\r\n{}",
+            self.language.code(), self.vpn, self.geo, self.provider.name(), self.log_region, !self.pause_logs,self.retention.days(),!self.hidden,self.placement.encode()
         )
     }
 
@@ -165,7 +173,17 @@ mod tests {
     fn monitoring_settings_migrate_and_round_trip() {
         let old = Appearance::parse("style=large\ntheme=dark\n");
         assert_eq!(old.language, Language::Chinese);
-        assert!(!old.vpn && !old.pause_logs);
+        assert_eq!(old.provider, crate::providers::Provider::Codex);
+        assert!(!old.log_region);
+        for provider in crate::providers::ALL {
+            let a = Appearance {
+                provider,
+                log_region: true,
+                ..old
+            };
+            assert_eq!(Appearance::parse(&a.encode()), a);
+        }
+        assert!(!old.vpn && !old.pause_logs && !old.geo);
         assert_eq!(old.interval.period(), Some(crate::quality::PERIOD));
         assert_eq!(Interval::Manual.period(), None);
         for interval in [
@@ -185,6 +203,7 @@ mod tests {
                     ..Default::default()
                 },
                 vpn: true,
+                geo: true,
                 pause_logs: true,
                 retention: crate::retention::Retention::Month,
                 ..old

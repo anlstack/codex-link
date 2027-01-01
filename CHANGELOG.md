@@ -1,3 +1,27 @@
+# AI Link Check v1.0.0
+
+Windows x64 · 简体中文 / English · MIT
+
+下载 `AILinkCheck-v1.0.0-Windows-x64.zip` 和 `SHA256SUMS.txt`，核对 ZIP 后完整解压。从托盘退出旧版，双击 `AILinkCheck.exe`。双语说明见 `README.txt`。
+
+- Codex Link 更名为 AI Link Check，沿用原有设置和日志目录。
+- 支持选择 Codex、Claude、Gemini 常驻监测，以及一次性并行检测三个公开站点。
+- 各平台独立保留最近十分钟的样本和手动对话验证状态。真实验证需本机客户端支持且已登录。
+- 三种外观均显示平台。启用位置后可显示 IP.SB 地区代码。
+- 新日志使用 `YYYY-MM-DD-ai.csv`。记录两位地区代码需要单独开启。
+- 网络出口位置查询默认关闭，启用后 IP.SB 可见出口 IP。只有手动验证对话可能消耗平台额度。
+
+### English
+
+Verify `AILinkCheck-v1.0.0-Windows-x64.zip` against `SHA256SUMS.txt`. Exit the previous version, extract the entire ZIP and run `AILinkCheck.exe`. See `README.txt` for bilingual instructions.
+
+- Codex Link is now AI Link Check. Choose Codex, Claude or Gemini for regular checks, or compare all three public sites once.
+- Each platform keeps its own ten-minute history and chat result. Only manual chat verification can use your quota and requires a supported, signed-in CLI.
+- IP.SB lookups are off by default. When enabled, IP.SB sees your public IP. Logging the two-letter region code requires a separate opt-in.
+- Existing settings and log folders are preserved. New logs use `YYYY-MM-DD-ai.csv`.
+
+---
+
 # Codex Link v0.7.1
 
 Windows x64 · 简体中文 / English · MIT

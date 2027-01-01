@@ -1,20 +1,31 @@
-# Codex Link
+# AI Link Check
 
 English · [简体中文](README.md)
 
-Check ChatGPT site connectivity from the Windows taskbar and optionally run a single Codex conversation check. This is an independent community utility with no affiliation with OpenAI.
+Monitor the public sites for Codex, Claude or Gemini from the Windows taskbar. Compare all three or manually verify one chat. This independent project is unaffiliated with the providers.
 
-**[Download for Windows x64](https://github.com/anlstack/codex-link/releases/latest)**　·　[Changelog](CHANGELOG.md)　·　[MIT](LICENSE)
+Formerly **Codex Link**. The new version keeps your existing settings and log folder.
 
-> **Portable v0.7.1**　[CodexLink-v0.7.1-Windows-x64.zip](https://github.com/anlstack/codex-link/releases/download/v0.7.1/CodexLink-v0.7.1-Windows-x64.zip) · [SHA-256 checksums](https://github.com/anlstack/codex-link/releases/download/v0.7.1/SHA256SUMS.txt)
+**[Download for Windows x64](https://github.com/anlstack/ai-link-check/releases/latest)**　·　[Changelog](CHANGELOG.md)　·　[MIT](LICENSE)
+
+> **Portable v1.0.0**　[AILinkCheck-v1.0.0-Windows-x64.zip](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/AILinkCheck-v1.0.0-Windows-x64.zip) · [SHA-256 checksums](https://github.com/anlstack/ai-link-check/releases/download/v1.0.0/SHA256SUMS.txt)
+
+## Select a platform
+
+- Click a tab or use **Monitor** on the tray menu. Codex is the initial default. The app remembers the selection and checks it immediately unless you selected manual mode.
+- **Check all platforms** compares three public sites once in parallel and reuses any in-flight checks. It keeps your ongoing selection. Each site has its own rolling ten-minute statistics including comparison samples.
+- The widget shows the platform and optional country code. In compact layouts CX, CL and GM stand for Codex, Claude and Gemini.
+- Only 2xx responses count as successes. Restricted access, redirects and network failures are distinguished.
 
 <p align="center">
-  <img src="assets/taskbar-en.png" width="208" alt="Codex Link taskbar widget">
+  <img src="assets/taskbar-en.png" width="208" alt="AI Link Check taskbar widget">
 </p>
 <p align="center">
   <img src="assets/overview-en.png" width="47%" alt="Overview">
   <img src="assets/verification-en.png" width="47%" alt="Optional VPN status and simulated conversation result">
 </p>
+
+<p align="center"><img src="assets/comparison-en.png" width="47%" alt="One-time three-site comparison"></p>
 
 Screenshots use simulated data rendered by the app.
 
@@ -24,7 +35,7 @@ The app starts in Simplified Chinese. Right-click the widget or its notification
 
 ## Start at sign-in
 
-Extract the folder to a permanent location. Right-click the widget or tray icon and select **Start at sign-in**. This option is off by default and applies only to the current Windows account. Select it again to turn it off. With the default check interval, public ChatGPT site checks will start at sign-in.
+Extract the folder to a permanent location. Right-click the widget or tray icon and select **Start at sign-in**. This option is off by default and applies only to the current Windows account. Select it again to turn it off. With the default check interval, checks of the selected site will start at sign-in.
 
 Turn it off before moving or deleting the app. If you already moved the folder, open the copy you want to keep and choose **Start at sign-in (use this copy)**. Each app has its own setting.
 
@@ -41,7 +52,7 @@ Right-click the widget or tray icon. **Widget size** offers Automatic, Full, Com
 - Under **Taskbar position → Layout priority**, choose Keep position, Keep full size or Save space. If a fixed size cannot fit, use the tray icon to switch back to Automatic.
 - Temporary moves around obstacles preserve the saved position. If you disable this option and your chosen free position is blocked, the widget hides until space returns. **Reset layout** restores the default size, position, lock and snapping settings.
 
-SystemPulse v0.8.1 and Codex Link v0.7.1 run independently. With default settings they try to place Codex Link on the left and SystemPulse on the right, using separate gaps or smaller layouts when needed. Each app keeps its own preferences.
+SystemPulse and AI Link Check run independently. With default settings they try to place AI Link Check on the left and SystemPulse on the right, using separate gaps or smaller layouts when needed. Each app keeps its own preferences.
 
 ## Start and Search
 
@@ -51,14 +62,14 @@ The widget stays in its taskbar slot when you open or close Start or Search. Ful
 
 Right-click the tray icon and choose **Taskbar diagnostics…** to see the status, primary taskbar size, scaling and available space. Choose **Yes** or select **Auto-fit to taskbar** to enable the widget, reset its position and scan again. The diagnostic summary stays on this PC.
 
-- On a horizontal primary taskbar at 100% scale, the two-row widget scales down at heights of 36–41 px. At 24–35 px it uses one row. Narrow gaps can also trigger a smaller layout, down to 76 × 24 px. The smallest layout shows a status dot and latency.
+- On a horizontal primary taskbar at 100% scale, the two-row widget scales down at heights of 36–41 px. At 24–35 px it uses one row. Narrow gaps can also trigger a smaller layout, down to 76 × 24 px. The smallest layout shows a status dot, platform code and latency.
 - If the button layout is unavailable, the app checks native windows and exposed taskbar space. It stays in the tray if it cannot verify a safe slot. Try collapsing the search box, unpinning some apps or temporarily disabling taskbar customizations before fitting again.
 
 ## Quick start
 
-1. From **Assets**, download `CodexLink-v<version>-Windows-x64.zip` and `SHA256SUMS.txt` from the same release. The **Source code** archives contain source files. Older releases may offer a standalone EXE.
+1. From **Assets**, download `AILinkCheck-v<version>-Windows-x64.zip` and `SHA256SUMS.txt` from the same release. The **Source code** archives contain source files. Older releases may offer a standalone EXE.
 2. Open PowerShell in your download folder. Run the command below and enter the ZIP or legacy EXE filename. Compare the SHA-256 value with the matching line in the release checksum file. Stop if the values differ.
-3. Choose **Extract All** for a ZIP. Exit any older instance from the tray, open the extracted `CodexLink` folder, and double-click `CodexLink.exe`. No installation is required. If the widget is hidden, use the notification area icon.
+3. Choose **Extract All** for a ZIP. Exit any older instance from the tray, open the extracted `AILinkCheck` folder, and double-click `AILinkCheck.exe`. No installation is required. If the widget is hidden, use the notification area icon.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host 'Downloaded filename')
@@ -68,28 +79,40 @@ The ZIP includes bilingual instructions in `README.txt`, the license in `LICENSE
 
 ## When the app goes online
 
-**Automatic probes start on launch by default.** Site checks require no Codex account. Only **Verify chat** attempts a real Codex request using your local sign-in and may consume your allowance.
+**Automatic probes start on launch by default.** Public site checks require no account. Only **Verify chat** sends a prompt to the selected CLI and may consume your allowance.
 
 | Action | Request | Interpretation |
 | --- | --- | --- |
-| Automatic | HTTPS GET to `https://chatgpt.com/robots.txt` every 30 seconds by default, plus an anonymous WebSocket upgrade attempt at the site root about every 10 minutes | The rolling ten-minute metrics describe sampled site reachability. They cannot establish inference availability. |
-| Check again or double-click the widget | Attempt both probes immediately, subject to a short cooldown | Only HTTP 101 confirms the handshake. An unconfirmed result can simply mean the endpoint does not support an upgrade. |
-| Verify chat | Check the local CLI sign-in and request a single `OK` reply in a temporary read-only session launched from an empty directory | Success confirms that individual request only. |
+| Automatic | HTTPS GET to `/robots.txt` on the selected site (`chatgpt.com`, `claude.ai` or `gemini.google.com`) every 30 seconds by default. Only Codex attempts a guest WebSocket upgrade at the site root about every ten minutes. | Metrics reflect site reachability. Chat availability requires a separate check. |
+| Check again or double-click the widget | Probe the selected platform immediately, subject to a short cooldown | Only HTTP 101 confirms the handshake. An unconfirmed result can simply mean the endpoint does not support an upgrade. |
+| Verify chat | Ask the selected CLI for an `OK` reply from an empty temporary directory | Success confirms that individual request only. |
 
 Right-click the widget or tray icon and choose **Check interval**. Select 30 seconds, 1 minute, 5 minutes or **Manual only** for manual checks only. An in-flight probe can finish. Local adapter monitoring continues. To start in manual mode on first launch, set `interval=manual` on its own line in the settings file below, keeping any other settings.
 
+## Exit location
+
+Right-click the widget or tray icon and select **Show exit location (IP.SB)**. It is off by default. The widget shows a short country or region name or code. The panel and tray tooltip include a city when available. This works with tethering and does not require GlobalProtect log access.
+
+The lookup uses the system proxy settings. [IP.SB](https://ip.sb/api/) sees the request's public IP. No public IP or city is written to CSV or settings. Enable **Log exit country code** separately to attach an available two-letter code to platform events. Disabling location also disables country logging. Locations are estimates. Platforms may use a different exit under split tunneling or proxy rules.
+
+Automatic mode checks at startup or when enabled, every five minutes on a stable network, and about four seconds after a detected network change or recovery. In **Manual only** mode, select **Check again**, **Check all platforms** or double-click the widget. Disabling lookups discards pending replies. Failed lookups do not affect site latency or success rates.
+
 ## Conversation check requirements
 
-The app looks under `.vscode`, `.vscode-insiders` and `.cursor` in your user directory for `extensions/openai.chatgpt-*/bin/windows-x86_64/codex.exe`. This check requires a CLI that supports the verification flags and reports a ChatGPT sign-in. Standalone CLI installations, custom extension locations and other sign-in methods may be unsupported.
+- **Codex** looks under `.vscode`, `.vscode-insiders` and `.cursor` in your user directory for `extensions/openai.chatgpt-*/bin/windows-x86_64/codex.exe`. This check requires a CLI that supports the verification flags and reports a ChatGPT sign-in. Standalone CLI installations, custom extension locations and other sign-in methods may be unsupported.
+
+- **Claude** uses the editor extension's `anthropic.claude-code-*/resources/native-binary/claude.exe` or the native `.local/bin/claude.exe` in the user profile. Safe mode and tool restrictions must be supported.
+- **Gemini** uses Node.js under Program Files and `@google/gemini-cli` in the standard user npm or Node.js folder. It runs in non-interactive plan mode. Unsupported installations are marked unconfigured.
+- Sign in through the corresponding client first. Clients may use their own proxies, configuration and history. The app does not read browser credentials or log prompts or replies.
 
 **Do not run every ignored test at once.** Some contact external endpoints or run a real conversation that may use your allowance. Select an individual test by name.
 
 ## Data and controls
 
 - **Read GlobalProtect status and logs** is off by default. Enabling it checks the PanGPS service and reads available `PanGPS.log` entries to identify known tunnel events and timestamps. The panel shows the probe interval if the service is absent. Enable this only where permitted.
-- Settings live in `%LOCALAPPDATA%\CodexLink\appearance.ini`. Daily CSVs under `%LOCALAPPDATA%\CodexLink\logs` may include timestamps, connection type, signal, response codes, timings, verification outcomes and optional tunnel status. The app's CSVs exclude full conversations and raw VPN log lines.
+- Settings live in `%LOCALAPPDATA%\CodexLink\appearance.ini`. Daily `YYYY-MM-DD-ai.csv` files with platform labels under `%LOCALAPPDATA%\CodexLink\logs` may include timestamps, connection type, signal, response codes, timings, verification outcomes and optional tunnel status. The app's CSVs exclude full conversations and raw VPN log lines.
 - Uncheck **Enable local logging** to pause new CSV writes. This is independent of automatic probes and VPN monitoring. Review them before sharing.
-- Use Ctrl + drag to reposition the widget. Right-click for appearance options or **Exit Codex Link** to quit.
+- Use Ctrl + drag to reposition the widget. Right-click for appearance options or **Exit AI Link Check** to quit.
 
 ## Log retention
 
@@ -107,7 +130,7 @@ cargo test --locked --offline
 cargo build --release --locked --offline
 ```
 
-Build output is `target\release\codex-link.exe`. Run the following tests individually to profile the local worker for 20 seconds or regenerate the PNGs in `assets/`. The profile covers the test process with the local worker running, without UI, CSV output or HTTP probes.
+Build output is `target\release\ai-link-check.exe`. Run the following tests individually to profile the local worker for 20 seconds or regenerate the PNGs in `assets/`. The profile covers the test process with the local worker running, without UI, CSV output or HTTP probes.
 
 ```powershell
 cargo test --release --locked --offline local_worker_profile -- --ignored --nocapture
@@ -122,7 +145,7 @@ After staging the intended files, run these commands from the repository root in
 
 ```powershell
 .\scripts\check-privacy.ps1
-.\scripts\check-privacy.ps1 -CheckCommit -Binary .\target\release\codex-link.exe
+.\scripts\check-privacy.ps1 -CheckCommit -Binary .\target\release\ai-link-check.exe
 ```
 
 Tag builds scan tracked files, commit metadata and the release executable. Common local files, user paths, private email addresses, credentials and conversation indicators stop packaging. The checks cannot undo a public push or read text in screenshots. Review the index and images before pushing.

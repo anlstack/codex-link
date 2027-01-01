@@ -5,6 +5,7 @@ use crate::{
     journal::{self, Event as Log, Journal},
     paint::{self, View},
     probe,
+    providers::{Comparison, Provider, ALL},
     quality::{Level, WINDOW},
     taskbar,
     win::*,
@@ -140,13 +141,22 @@ const INTERVALS: [(i32, Interval); 4] = [
 ];
 const VPN: i32 = 44;
 const LOGGING: i32 = 45;
+const GEO: i32 = 46;
+const LOG_REGION: i32 = 47;
+#[derive(Clone, Copy, PartialEq)]
+enum Trigger {
+    Scheduled,
+    Manual,
+    Compare,
+}
 
 enum Event {
     Cleaned(Outcome),
-    Http(probe::Measurement),
+    Http(Provider, probe::Measurement),
     Ws(probe::Measurement),
+    Location(u64, Option<crate::geo::Place>),
     Layout(u32, Vec<Rect>),
-    Dialogue(dialog::Outcome, Duration, SystemTime),
+    Dialogue(Provider, dialog::Outcome, Duration, SystemTime),
 }
 
 struct App {
@@ -169,7 +179,6 @@ struct App {
     generation: u32,
     fallback: taskbar::Fallback,
     display: taskbar::Display,
-    net_started: Option<Instant>,
     tray_installed: bool,
     drag: Option<docking::Drag>,
     pending: Option<Point>,
@@ -248,6 +257,12 @@ impl App {
         let now = Instant::now();
         let (tx, rx) = mpsc::channel();
 
+        let mut location = crate::geo::Lookup::default();
+        location.reset(
+            now,
+            appearance.geo && appearance.interval.period().is_some(),
+            false,
+        );
         Self {
             journal: (!offline).then(|| {
                 let j = Journal::start(!appearance.pause_logs, appearance.vpn);
@@ -263,6 +278,7 @@ impl App {
             view: View {
                 dark: dark_mode(),
                 appearance,
+                location,
                 ..View::default()
             },
             dpi: 96,
@@ -276,7 +292,6 @@ impl App {
             generation: 0,
             fallback: Default::default(),
             display: Default::default(),
-            net_started: None,
             tray_installed: false,
             drag: None,
             pending: None,
@@ -297,7 +312,7 @@ impl App {
     }
 
     fn tray(&mut self, notice: Option<&str>) {
-        let level = self.view.history.summary().level;
+        let level = self.view.active().history.summary().level;
         let mut d = Tray::new(self.widget);
         d.flags = 1 | 2 | 4; // callback, icon, tooltip
         d.icon = icon(level, self.view.dark);
@@ -306,7 +321,7 @@ impl App {
         if let Some(msg) = notice {
             d.flags |= 16;
             d.info_flags = 1 | 0x10;
-            copy_text(&mut d.title, tr("Codex 连接助手", "Codex Link"));
+            copy_text(&mut d.title, tr("AI 连接助手", "AI Link Check"));
             copy_text(&mut d.info, msg);
         }
         unsafe {
@@ -317,6 +332,9 @@ impl App {
     }
 
     fn update(&mut self, notice: Option<&str>) {
+        if self.offline && self.widget == 0 {
+            return;
+        }
         self.tray(notice);
         repaint(self.widget);
         repaint(self.panel);
@@ -342,33 +360,127 @@ impl App {
         self.widget_visible = Some(shown);
     }
 
+    fn reset_location(&mut self, changed: bool) {
+        let a = self.view.appearance;
+        self.view.location.reset(
+            Instant::now(),
+            a.geo && a.interval.period().is_some(),
+            changed,
+        );
+    }
+
+    fn check_location(&mut self, manual: bool) {
+        let a = self.view.appearance;
+        if self.offline || !a.geo || (!manual && a.interval.period().is_none()) {
+            return;
+        }
+        let Some(ticket) = self.view.location.start(Instant::now(), manual) else {
+            return;
+        };
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Event::Location(ticket, probe::exit_location()));
+        });
+        self.update(None);
+    }
+
+    fn log_for(&self, p: Provider, event: Log) {
+        let a = self.view.appearance;
+        let region = if a.geo && a.log_region {
+            self.view.location.region()
+        } else {
+            None
+        };
+        self.log(event.target(p, region));
+    }
+
+    fn select_target(&mut self, p: Provider) {
+        self.view.comparison = None;
+        if p == self.view.appearance.provider {
+            return;
+        }
+        self.view.appearance.provider = p;
+        self.view.hover = 0;
+        self.next_net = Instant::now();
+        self.save();
+        self.log_for(p, Log::new("切换平台", "手动选择"));
+        if let Some(period) = self.view.appearance.interval.period() {
+            if self.view.active().probing {
+                self.next_net += period;
+            } else {
+                self.network(false);
+            }
+        }
+        self.update(None);
+    }
+
+    fn compare(&mut self) {
+        if self.offline
+            || self
+                .view
+                .comparison
+                .as_ref()
+                .is_some_and(Comparison::pending)
+        {
+            return;
+        }
+        self.view.comparison = Some(Comparison::default());
+        self.view.hover = 0;
+        self.check_location(true);
+        for target in ALL {
+            self.request(target, Trigger::Compare);
+        }
+        if !visible(self.panel) {
+            self.open(true);
+        }
+        self.update(None);
+    }
+
     fn network(&mut self, manual: bool) {
-        if self.offline || self.view.probing || self.view.ws_busy {
+        if manual {
+            self.check_location(true);
+        }
+        let trigger = if manual {
+            Trigger::Manual
+        } else {
+            Trigger::Scheduled
+        };
+        self.request(self.view.appearance.provider, trigger);
+    }
+
+    fn request(&mut self, p: Provider, trigger: Trigger) {
+        let state = &mut self.view.monitors[p.index()];
+        if self.offline || state.probing {
             return;
         }
         let now = Instant::now();
-        if manual
-            && self
-                .net_started
+        if trigger == Trigger::Manual
+            && state
+                .last_started
                 .is_some_and(|s| s.elapsed() < Duration::from_secs(3))
         {
             return;
         }
-        let ws = manual || now >= self.next_ws;
-        self.view.probing = true;
-        self.view.ws_busy = ws;
-        self.net_started = Some(now);
-        if let Some(period) = self.view.appearance.interval.period() {
-            self.next_net = now + period;
+        let ws = p == Provider::Codex
+            && !state.ws_busy
+            && trigger != Trigger::Compare
+            && (trigger == Trigger::Manual || now >= self.next_ws);
+        state.probing = true;
+        state.last_started = Some(now);
+        if p == self.view.appearance.provider && trigger != Trigger::Compare {
+            if let Some(period) = self.view.appearance.interval.period() {
+                self.next_net = now + period;
+            }
         }
         if ws {
+            state.ws_busy = true;
             self.next_ws = now + WINDOW;
         }
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let _ = tx.send(Event::Http(probe::measure(false)));
+            let _ = tx.send(Event::Http(p, probe::measure(p, false)));
             if ws {
-                let _ = tx.send(Event::Ws(probe::measure(true)));
+                let _ = tx.send(Event::Ws(probe::measure(p, true)));
             }
         });
         repaint(self.panel);
@@ -376,25 +488,34 @@ impl App {
     }
 
     fn verify(&mut self) {
-        if self.offline || self.view.verifying {
+        if self.offline || self.view.active().verifying || self.view.comparison.is_some() {
             return;
         }
-        self.view.verifying = true;
-        self.log(Log::new("对话验证开始", "手动触发"));
-        self.view.dialogue = None;
+        let p = self.view.appearance.provider;
+        self.view.active_mut().verifying = true;
+        self.view.active_mut().dialogue = None;
+        self.log_for(p, Log::new("对话验证开始", "手动触发"));
         let tx = self.tx.clone();
         thread::spawn(move || {
             let now = Instant::now();
-            let result = dialog::verify();
-            let _ = tx.send(Event::Dialogue(result, now.elapsed(), SystemTime::now()));
+            let result = p.verify();
+            let _ = tx.send(Event::Dialogue(p, result, now.elapsed(), SystemTime::now()));
         });
         self.update(None);
     }
 
     fn receive(&mut self) {
         if let Some(report) = self.journal.as_ref().and_then(Journal::latest) {
+            let changed = self.view.appearance.geo
+                && self.view.report.ready
+                && report.network_revision != self.view.report.network_revision;
             self.view.report = report;
-            repaint(self.panel);
+            if changed {
+                self.reset_location(true);
+                self.update(None);
+            } else {
+                repaint(self.panel);
+            }
         }
         while let Ok(event) = self.rx.try_recv() {
             let mut notice = None;
@@ -422,46 +543,64 @@ impl App {
                     }
                     continue;
                 }
-                Event::Http(reading) => {
+                Event::Location(ticket, place) => {
+                    self.view.location.finish(ticket, place);
+                }
+                Event::Http(p, reading) => {
                     let sample = reading.sample;
-                    self.view.probing = false;
-                    let previous = self.view.history.summary();
+                    if let Some(batch) = self.view.comparison.as_mut() {
+                        batch.record(p, sample);
+                    }
+                    let active = p == self.view.appearance.provider;
+                    let state = &mut self.view.monitors[p.index()];
+                    state.probing = false;
+                    let previous = state.history.summary();
                     let down = previous.level == Level::Down;
-                    self.view.history.push(sample);
-                    let current = self.view.history.summary();
+                    state.history.push(sample);
+                    let current = state.history.summary();
+                    if active
+                        && self.view.appearance.geo
+                        && self.view.appearance.interval.period().is_some()
+                        && sample.success()
+                        && previous.failed > 0
+                        && !self.view.location.recently_started(Instant::now())
+                    {
+                        self.reset_location(true);
+                    }
                     let changed = previous.title != current.title;
                     let title = current.title;
-                    if !down && current.level == Level::Down {
+                    if active && !down && current.level == Level::Down {
                         notice = Some(tr(
-                            "连续 3 次无法连接 ChatGPT，请检查网络和代理。",
-                            "Three ChatGPT checks failed. Check your network and proxy.",
+                            "连续 3 次连接失败，请检查网络和代理。",
+                            "Three checks failed. Check your network and proxy.",
                         ));
-                    } else if down && sample.success() {
-                        notice = Some(tr(
-                            "ChatGPT 网络连接已恢复。",
-                            "ChatGPT is reachable again.",
-                        ));
+                    } else if active && down && sample.success() {
+                        notice = Some(tr("网络连接已恢复。", "Site is reachable again."));
                     }
-                    self.log(Log::measurement(&reading, Some(current)));
+                    self.log_for(p, Log::measurement(&reading, Some(current)));
                     if changed {
-                        self.log(Log::new("网络状态变化", title));
+                        self.log_for(p, Log::new("网络状态变化", title));
                     }
                 }
                 Event::Ws(reading) => {
-                    self.log(Log::measurement(&reading, None));
-                    self.view.ws = Some(reading.sample);
-                    self.view.ws_busy = false;
+                    self.log_for(Provider::Codex, Log::measurement(&reading, None));
+                    let state = &mut self.view.monitors[Provider::Codex.index()];
+                    state.ws = Some(reading.sample);
+                    state.ws_busy = false;
                 }
-                Event::Dialogue(status, elapsed, finished) => {
-                    self.log(Log::dialogue(status, elapsed, finished));
-                    self.view.dialogue = Some((status, elapsed, Instant::now()));
-                    self.view.verifying = false;
-                    if !visible(self.panel) {
+                Event::Dialogue(p, status, elapsed, finished) => {
+                    self.log_for(p, Log::dialogue(status, elapsed, finished));
+                    let state = &mut self.view.monitors[p.index()];
+                    state.dialogue = Some((status, elapsed, Instant::now()));
+                    state.verifying = false;
+                    if !visible(self.panel) && p == self.view.appearance.provider {
                         notice = Some(localized(status.label()));
                     }
                 }
             }
-            self.update(notice);
+            let tagged =
+                notice.map(|s| format!("{} · {}", self.view.appearance.provider.name(), s));
+            self.update(tagged.as_deref());
         }
     }
 
@@ -715,6 +854,7 @@ impl App {
     }
 
     fn close(&mut self) {
+        self.view.comparison = None;
         self.pressed = 0;
         if visible(self.panel) {
             hide(self.panel);
@@ -780,14 +920,17 @@ impl App {
         self.receive();
         let now = Instant::now();
         if !self.offline {
-            let old = self.view.history.0.len();
-            self.view.history.prune(now);
-            if self.view.history.0.len() != old {
+            let old = self.view.active().history.0.len();
+            for monitor in &mut self.view.monitors {
+                monitor.history.prune(now);
+            }
+            if self.view.active().history.0.len() != old {
                 self.update(None);
             }
             if now >= self.next_net && self.view.appearance.interval.period().is_some() {
                 self.network(false);
             }
+            self.check_location(false);
         }
         self.position(now);
         self.hover(now);
@@ -913,6 +1056,10 @@ impl App {
     }
 
     fn action(&mut self, id: i32) {
+        if let Some(target) = paint::target(id) {
+            self.select_target(target);
+            return;
+        }
         match id {
             WEEK | MONTH | KEEP => {
                 let Some(policy) = selected_retention(id) else {
@@ -946,6 +1093,12 @@ impl App {
                     });
                 }
             }
+            paint::COMPARE => self.compare(),
+            paint::BACK => {
+                self.view.comparison = None;
+                self.view.hover = 0;
+                repaint(self.panel);
+            }
             paint::REFRESH => self.network(true),
             paint::VERIFY => self.verify(),
             paint::CLOSE => self.close(),
@@ -969,7 +1122,7 @@ impl App {
                     let settings = self.view.appearance;
                     if before.language != settings.language {
                         settings.language.apply();
-                        let title = wide(tr("Codex 连接助手", "Codex Link"));
+                        let title = wide(tr("AI 连接助手", "AI Link Check"));
                         unsafe {
                             SetWindowTextW(self.widget, title.as_ptr());
                             SetWindowTextW(self.panel, title.as_ptr());
@@ -978,6 +1131,12 @@ impl App {
                     if before.interval != settings.interval {
                         self.next_net = Instant::now();
                         self.next_ws = self.next_net;
+                    }
+                    if before.geo != settings.geo
+                        || before.interval.period().is_some()
+                            != settings.interval.period().is_some()
+                    {
+                        self.reset_location(false);
                     }
                     if before.pause_logs != settings.pause_logs || before.vpn != settings.vpn {
                         if let Some(j) = &self.journal {
@@ -1076,8 +1235,13 @@ impl App {
                 if id == 0 || pressed != id {
                     return Some(0);
                 }
-                if id == paint::VERIFY || id == paint::REFRESH {
+                if matches!(
+                    id,
+                    paint::VERIFY | paint::REFRESH | paint::COMPARE | paint::BACK
+                ) || paint::target(id).is_some()
+                {
                     self.pinned = true;
+
                     SetForegroundWindow(h);
                 }
                 self.action(id);
@@ -1140,11 +1304,7 @@ impl App {
             x: (l as i16 as i32) * 96 / self.detail_dpi,
             y: ((l >> 16) as i16 as i32) * 96 / self.detail_dpi,
         };
-        paint::BUTTONS
-            .iter()
-            .find(|(_, r)| r.contains(p))
-            .map(|(id, _)| *id)
-            .unwrap_or(0)
+        paint::hit(p, self.view.comparison.is_some())
     }
 }
 
@@ -1185,6 +1345,13 @@ fn select_appearance(a: &mut Appearance, id: i32) -> bool {
         a.interval = interval;
     } else if let Some(language) = language_choice(id) {
         a.language = language;
+    } else if id == GEO {
+        a.geo = !a.geo;
+        if !a.geo {
+            a.log_region = false;
+        }
+    } else if id == LOG_REGION && a.geo {
+        a.log_region = !a.log_region;
     } else if id == VPN {
         a.vpn = !a.vpn;
     } else if id == LOGGING {
@@ -1193,6 +1360,19 @@ fn select_appearance(a: &mut Appearance, id: i32) -> bool {
         return false;
     }
     true
+}
+
+unsafe fn target_menu(current: Provider) -> H {
+    let m = CreatePopupMenu();
+    for p in ALL {
+        AppendMenuW(
+            m,
+            if p == current { 8 } else { 0 },
+            (paint::TAB + p.index() as i32) as usize,
+            wide(p.name()).as_ptr(),
+        );
+    }
+    m
 }
 
 unsafe fn frequency_menu(a: Appearance) -> H {
@@ -1232,8 +1412,14 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
         let m = CreatePopupMenu();
         for (id, label) in [
             (4, tr("连接详情", "Connection details")),
+            (paint::TARGET_MENU, tr("检测目标", "Monitor")),
             (1, tr("重新检测", "Check again")),
+            (paint::COMPARE, tr("全平台检测", "Check all platforms")),
             (11, tr("自动检测频率", "Check interval")),
+            (
+                GEO,
+                tr("显示网络出口位置（IP.SB）", "Show exit location (IP.SB)"),
+            ),
             (
                 VPN,
                 tr(
@@ -1242,6 +1428,10 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
                 ),
             ),
             (LOGGING, tr("写入本地日志", "Enable local logging")),
+            (
+                LOG_REGION,
+                tr("日志记录出口地区代码", "Log exit country code"),
+            ),
             (RETENTION, tr("日志保留", "Log retention")),
             (paint::LOG_TODAY, tr("查看今日日志", "View today's log")),
             (paint::LOG_DIR, tr("打开日志目录", "Open log folder")),
@@ -1254,18 +1444,22 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
             (AUTO_FIT, tr("自动适配任务栏", "Auto-fit to taskbar")),
             (6, tr("恢复默认位置", "Reset position")),
             (0, ""),
-            (7, tr("退出 Codex Link", "Exit Codex Link")),
+            (7, tr("退出 AI Link Check", "Exit AI Link Check")),
         ] {
             if id == 5 {
                 docking::append(m, appearance.placement);
             }
             let (flags, item) = match id {
                 0 => (0x800, 0),
+                paint::TARGET_MENU => (0x10, target_menu(appearance.provider) as usize),
+                LOG_REGION if !appearance.geo => (1, id as usize),
+                LOG_REGION if appearance.log_region => (8, id as usize),
                 LANGUAGE => (0x10, language_menu(appearance.language) as usize),
                 RETENTION => (0x10, retention_menu(appearance.retention) as usize),
                 10 => (0x10, appearance_menu(appearance) as usize),
                 11 => (0x10, frequency_menu(appearance) as usize),
                 VPN if appearance.vpn => (8, id as usize),
+                GEO if appearance.geo => (8, id as usize),
                 LOGGING if !appearance.pause_logs => (8, id as usize),
                 5 if enabled => (8, id as usize),
                 STARTUP if startup_status == crate::startup::Status::Current => (8, id as usize),
@@ -1297,7 +1491,7 @@ unsafe extern "system" fn wnd_proc(h: H, msg: u32, w: usize, l: isize) -> isize 
             let summary = access(|a| a.diagnostics()).unwrap_or_default();
             let title = format!(
                 "{} {} · {}",
-                "Codex Link",
+                "AI Link Check",
                 env!("CARGO_PKG_VERSION"),
                 tr("任务栏显示诊断", "Taskbar diagnostics")
             );
@@ -1343,7 +1537,7 @@ unsafe fn create(class: &str, panel: bool) -> H {
     let hwnd = CreateWindowExW(
         ex,
         name.as_ptr(),
-        wide(tr("Codex 连接助手", "Codex Link")).as_ptr(),
+        wide(tr("AI 连接助手", "AI Link Check")).as_ptr(),
         0x80000000,
         0,
         0,
@@ -1400,7 +1594,7 @@ pub fn run() {
                 || FindWindowW(wide("CodexLink.Network.Monitor.v1").as_ptr(), null()) != 0
             {
                 Appearance::load().language.apply();
-                MessageBoxW(0,wide(tr("旧版 Codex Link 正在运行。请先右键单击旧版悬窗或托盘图标，选择“退出 Codex Link”，再打开新版。", "An older version is running. Exit it from the widget or tray menu before opening Codex Link.")).as_ptr(),wide(crate::VERSION_LABEL).as_ptr(),64);
+                MessageBoxW(0,wide(tr("旧版 Codex Link 正在运行。请先右键单击旧版悬窗或托盘图标，选择“退出 Codex Link”，再打开新版。", "An older version is running. Exit it from the widget or tray menu before opening AI Link Check.")).as_ptr(),wide(crate::VERSION_LABEL).as_ptr(),64);
             }
             CloseHandle(mutex);
             return;
@@ -1420,7 +1614,7 @@ pub fn run() {
                     "Could not create the taskbar window.",
                 ))
                 .as_ptr(),
-                wide("Codex Link").as_ptr(),
+                wide("AI Link Check").as_ptr(),
                 16,
             );
         }
@@ -1441,6 +1635,90 @@ mod tests {
     }
 
     #[test]
+    fn selection_preserves_preferences_and_separate_histories() {
+        let mut app = App::new(
+            0,
+            0,
+            true,
+            Appearance {
+                interval: Interval::Manual,
+                geo: true,
+                ..Default::default()
+            },
+        );
+        app.view.active_mut().history.push(crate::quality::Sample {
+            when: Instant::now(),
+            ms: 45,
+            result: Ok(200),
+        });
+        for p in [Provider::Claude, Provider::Gemini, Provider::Codex] {
+            app.action(paint::TAB + p.index() as i32);
+            assert_eq!(app.view.appearance.provider, p);
+            assert!(app.view.appearance.geo);
+            assert_eq!(app.view.appearance.interval, Interval::Manual);
+            assert_eq!(
+                app.view.active().history.0.len(),
+                usize::from(p == Provider::Codex)
+            );
+            assert!(!app.view.active().probing && !app.view.active().verifying);
+        }
+    }
+
+    #[test]
+    fn late_replies_stay_with_originating_platform() {
+        let mut app = App::new(
+            0,
+            0,
+            true,
+            Appearance {
+                interval: Interval::Manual,
+                ..Default::default()
+            },
+        );
+        app.view.appearance.provider = Provider::Claude;
+        app.view.comparison = Some(Comparison::default());
+        app.view.monitors[0].probing = true;
+        app.view.monitors[0].verifying = true;
+        let result = |ms, result| probe::Measurement {
+            sample: crate::quality::Sample {
+                when: Instant::now(),
+                ms,
+                result,
+            },
+            finished: SystemTime::now(),
+            via: "Wi-Fi",
+        };
+        app.tx
+            .send(Event::Http(Provider::Codex, result(126, Ok(200))))
+            .unwrap();
+        app.tx
+            .send(Event::Http(Provider::Claude, result(200, Ok(403))))
+            .unwrap();
+        app.tx
+            .send(Event::Http(Provider::Gemini, result(300, Err(12002))))
+            .unwrap();
+        app.tx
+            .send(Event::Dialogue(
+                Provider::Codex,
+                dialog::Outcome::Ok,
+                Duration::from_secs(1),
+                SystemTime::now(),
+            ))
+            .unwrap();
+        app.tx.send(Event::Ws(result(120, Ok(101)))).unwrap();
+        app.receive();
+        assert_eq!(app.view.active().history.summary().title, "访问受限");
+        assert!(app.view.active().dialogue.is_none() && app.view.active().ws.is_none());
+        assert!(app.view.monitors[0].dialogue.is_some());
+        assert!(!app.view.monitors[0].probing && !app.view.monitors[0].verifying);
+        assert_eq!(app.view.monitors[0].history.summary().rate, Some(100));
+        let batch = app.view.comparison.as_ref().unwrap();
+        assert!(!batch.pending());
+        assert_eq!(batch.reachable(), 1);
+        assert_eq!(app.view.appearance.provider, Provider::Claude);
+    }
+
+    #[test]
     fn monitoring_choices_are_independent() {
         let mut a = Appearance::default();
         for (id, interval) in INTERVALS {
@@ -1448,6 +1726,15 @@ mod tests {
             assert_eq!(a.interval, interval);
         }
         assert!(a.interval.period().is_none());
+        assert!(!a.geo);
+        assert!(select_appearance(&mut a, GEO));
+        assert!(a.geo && !a.vpn && !a.pause_logs && a.interval.period().is_none());
+        assert!(!a.log_region);
+        assert!(select_appearance(&mut a, LOG_REGION));
+        assert!(a.log_region);
+        assert!(select_appearance(&mut a, GEO));
+        assert!(!a.log_region && !a.geo);
+        assert!(!select_appearance(&mut a, LOG_REGION));
         assert!(select_appearance(&mut a, VPN));
         assert!(select_appearance(&mut a, LOGGING));
         assert!(select_appearance(&mut a, LANG_EN));
@@ -1625,6 +1912,7 @@ mod tests {
         access(|a| {
             a.view.appearance.placement.anchor = 400;
             a.view.report = journal::Report {
+                network_revision: 1,
                 ready: true,
                 logging: true,
                 link: crate::link::Link {
@@ -1643,18 +1931,18 @@ mod tests {
                 321, 286, 385, 298, 423, 566, 401, 369, 390, 355, 275, 346, 288, 348, 450, 425,
                 379, 341, 298, 326,
             ] {
-                a.view.history.push(Sample {
+                a.view.active_mut().history.push(Sample {
                     when: Instant::now(),
                     ms,
                     result: Ok(200),
                 });
             }
-            a.view.ws = Some(Sample {
+            a.view.active_mut().ws = Some(Sample {
                 when: Instant::now(),
                 ms: 680,
                 result: Ok(200),
             });
-            a.view.dialogue = Some((
+            a.view.active_mut().dialogue = Some((
                 dialog::Outcome::Ok,
                 Duration::from_millis(12357),
                 Instant::now(),
@@ -1694,6 +1982,15 @@ mod tests {
         access(|a| {
             a.action(LANG_ZH);
             assert!(!crate::i18n::english());
+            a.action(GEO);
+            assert!(a.view.appearance.geo);
+            let ticket = a.view.location.start(Instant::now(), true).unwrap();
+            let place = crate::geo::parse(
+                br#"{"country_code":"SG","country":"Singapore","city":"Singapore"}"#,
+            );
+            a.tx.send(Event::Location(ticket, place)).unwrap();
+            a.receive();
+            assert!(a.view.tip().contains("新加坡"));
         })
         .unwrap();
         let geometry = rect(w);
@@ -1708,6 +2005,7 @@ mod tests {
                         Appearance {
                             style,
                             theme,
+                            geo: true,
                             placement: Prefs {
                                 anchor: 400,
                                 ..Default::default()
@@ -1716,7 +2014,7 @@ mod tests {
                         }
                     );
                     assert_eq!(a.view.dark, system_dark);
-                    assert_eq!(a.view.history.0.len(), 20);
+                    assert_eq!(a.view.active().history.0.len(), 20);
                 })
                 .unwrap();
                 pump(100);
@@ -1741,13 +2039,16 @@ mod tests {
             );
             a.action(paint::CLOSE);
             assert!(!visible(p));
+            a.action(GEO);
+            assert!(!a.view.tip().contains("IP.SB"));
+            assert!(!a.view.tip().contains("新加坡"));
             a.action(5);
             assert!(!visible(w));
             a.action(5);
             assert!(visible(w));
-            a.view.history.0.clear();
-            a.view.dialogue = None;
-            a.view.history.push(Sample {
+            a.view.active_mut().history.0.clear();
+            a.view.active_mut().dialogue = None;
+            a.view.active_mut().history.push(Sample {
                 when: Instant::now(),
                 ms: 1040,
                 result: Ok(200),
@@ -1759,7 +2060,7 @@ mod tests {
         access(|a| {
             a.view.dark = true;
             for _ in 0..3 {
-                a.view.history.push(Sample {
+                a.view.active_mut().history.push(Sample {
                     when: Instant::now(),
                     ms: 6500,
                     result: Err(12002),
